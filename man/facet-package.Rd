@@ -13,6 +13,11 @@ The facet package provides tools for conducting generalizability theory analyses
 using variance component models. It supports multiple estimators including lme4
 for frequentist analyses and brms for Bayesian analyses.
 
+brms and posterior are in \code{Depends}, so both are attached automatically by
+\code{library(facet)}; there is no need to call \code{library(brms)} or
+\code{library(posterior)} separately when using the brms estimator or working
+with posterior draws.
+
 Key functions:
 \itemize{
 \item \code{\link[=gstudy]{gstudy()}}: Conduct a G-study to estimate variance components

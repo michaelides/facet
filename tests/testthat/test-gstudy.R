@@ -172,7 +172,7 @@ test_that("VarCorr.gstudy works with lme4 estimator", {
   result <- gstudy(score ~ (1 | person) + (1 | item), data = test_data, estimator = "lme4")
   vc <- VarCorr.gstudy(result)
   expect_type(vc, "list")
-  expect_true("person" %in% vc$Name[vc$Name != ""])
+  expect_true("person" %in% names(vc))
 })
 
 test_that("VarCorr.gstudy works with univariate brms estimator", {
@@ -277,7 +277,7 @@ test_that("gstudy detects long-format multivariate models", {
     Subtest = factor(rep(c("A", "B"), each = 30)),
     Item = factor(rep(1:4, 15))
   )
-formula <- brms::bf(Score ~ 0 + Subtest + (0+Subtest|Person), sigma ~ 0 + Subtest)
+formula <- bf(Score ~ 0 + Subtest + (0+Subtest|Person), sigma ~ 0 + Subtest)
 # Test detection logic
 detection <- is_long_format_multivariate(formula)
 expect_true(detection$is_long)
@@ -286,7 +286,7 @@ expect_equal(detection$dimension_var, "Subtest")
 
 test_that("gstudy long_format detection sets is_mv correctly", {
 skip_if_not_installed("brms")
-formula <- brms::bf(Score ~ 0 + Subtest + (0+Subtest|Person), sigma ~ 0 + Subtest)
+formula <- bf(Score ~ 0 + Subtest + (0+Subtest|Person), sigma ~ 0 + Subtest)
 detection <- is_long_format_multivariate(formula)
 # Detection should identify this as long-format
 expect_true(detection$is_long)
@@ -310,7 +310,7 @@ test_that("unbalanced = TRUE with aov estimator works for multivariate", {
   # Make y1 missing for some persons (creates unbalanced design)
   test_data$y1[test_data$person %in% c("1", "2")] <- NA
   
-  formula <- brms::mvbind(y1, y2) ~ (1 | person) + (1 | rater)
+  formula <- mvbind(y1, y2) ~ (1 | person) + (1 | rater)
   
   # Should NOT warn when unbalanced = TRUE
   expect_no_warning(
@@ -341,7 +341,7 @@ test_that("unbalanced = TRUE warns for brms estimator", {
   )
   
   expect_warning(
-    gstudy(brms::mvbind(y1, y2) ~ (1 | person), data = test_data, 
+    gstudy(mvbind(y1, y2) ~ (1 | person), data = test_data, 
            estimator = "brms", unbalanced = TRUE),
     "not implemented for brms"
   )
@@ -357,7 +357,7 @@ test_that("unbalanced = TRUE errors for lme4 multivariate", {
   )
   
   expect_error(
-    gstudy(brms::mvbind(y1, y2) ~ (1 | person), data = test_data,
+    gstudy(mvbind(y1, y2) ~ (1 | person), data = test_data,
            estimator = "lme4", unbalanced = TRUE),
     "Multivariate models are not supported by lme4"
   )
@@ -376,7 +376,7 @@ test_that("check_multivariate_balance respects unbalanced flag", {
   # Make y1 missing for ALL observations of person 1 (unbalanced design)
   test_data$y1[test_data$person == "1"] <- NA
   
-  formula <- brms::mvbind(y1, y2) ~ (1 | person) + (1 | rater)
+  formula <- mvbind(y1, y2) ~ (1 | person) + (1 | rater)
   
   # Without unbalanced flag, should have warning
   result1 <- check_multivariate_balance(formula, test_data, FALSE, unbalanced = FALSE)
@@ -403,7 +403,7 @@ test_that("fit_aov_multivariate_unbalanced returns correct structure", {
   # Make unbalanced
   test_data$y1[test_data$person %in% c("1", "2")] <- NA
   
-  formula <- brms::mvbind(y1, y2) ~ (1 | person) + (1 | rater)
+  formula <- mvbind(y1, y2) ~ (1 | person) + (1 | rater)
   
   result <- fit_aov(formula, test_data, unbalanced = TRUE)
   

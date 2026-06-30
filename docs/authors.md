@@ -9,11 +9,11 @@
 ## Citation
 
 Michaelides G, Jackson D (2026). *facet: facet: framework for
-Generalizability Theory*. R package version 0.0.8.
+Generalizability Theory*. R package version 0.0.11.
 
     @Manual{,
       title = {facet: facet: framework for Generalizability Theory},
       author = {George Michaelides and Duncan Jackson},
       year = {2026},
-      note = {R package version 0.0.8},
+      note = {R package version 0.0.11},
     }

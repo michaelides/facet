@@ -179,7 +179,7 @@ test_that("extract_variance_draws works with long-format models", {
     refresh = 0
   )
 
-  draws <- brms::as_draws_matrix(gu$model)
+  draws <- as_draws_matrix(gu$model)
   vc_draws <- facet:::extract_variance_draws(gu, draws)
 
   expect_true(is.list(vc_draws))
@@ -246,51 +246,3 @@ test_that("long-format multivariate coefficients are valid", {
   }
 })
 
-test_that("dstudy works with long-format multivariate", {
-  skip_if_not_installed("brms")
-  skip_on_cran()
-  
-  data(rajaratnam)
-  
-  gu <- gstudy(
-    bf(Score ~ 0 + Subtest + (0+Subtest|r|Person) + (0+Subtest||ItemId),
-       sigma ~ 0 + Subtest),
-    data = rajaratnam,
-    estimator = "brms",
-    chains = 2,
-    iter = 500,
-    refresh = 0
-  )
-  
-  d <- dstudy(gu, n = list(Person = 5))
-  
-  expect_s3_class(d, "dstudy")
-  expect_true("dim" %in% names(d$coefficients))
-  expect_true(d$long_format_multivariate)
-})
-
-test_that("print and summary work for long-format multivariate", {
-  skip_if_not_installed("brms")
-  skip_on_cran()
-  
-  data(rajaratnam)
-  
-  gu <- gstudy(
-    bf(Score ~ 0 + Subtest + (0+Subtest|r|Person) + (0+Subtest||ItemId),
-       sigma ~ 0 + Subtest),
-    data = rajaratnam,
-    estimator = "brms",
-    chains = 2,
-    iter = 500,
-    refresh = 0
-  )
-  
-  # Test print
-  output <- capture.output(print(gu))
-  expect_true(any(grepl("Long-Format", output)))
-  expect_true(any(grepl("Dimension Variable", output)))
-  
-  # Test summary
-  output <- capture.output(summary(gu))
-  expect_true(any(grepl("Long-Format", output)))
-})

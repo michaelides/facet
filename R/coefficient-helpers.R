@@ -23,37 +23,6 @@ parse_component_facets <- function(component) {
   strsplit(component, ":")[[1]]
 }
 
-#' Check if Component is an Interaction
-#'
-#' Determines whether a variance component represents an interaction
-#' (contains ":" in the name).
-#'
-#' @param component Character string naming the variance component.
-#' @return TRUE if the component is an interaction, FALSE otherwise.
-#'
-#' @keywords internal
-is_interaction <- function(component) {
-  grepl(":", component)
-}
-
-#' Check if Object is in Component
-#'
-#' Determines whether the object of measurement appears in a variance component
-#' (as main effect or part of an interaction).
-#'
-#' @param component Character string naming the variance component.
-#' @param object Character string naming the object of measurement.
-#' @return TRUE if the object appears in the component.
-#'
-#' @keywords internal
-object_in_component <- function(component, object) {
-  if (identical(component, "Residual")) {
-    return(FALSE)
-  }
-  facets <- parse_component_facets(component)
-  object %in% facets
-}
-
 #' Parse Specification for Object or Error Components
 #'
 #' Parses a specification for object of measurement or error components.
@@ -115,39 +84,6 @@ parse_specification <- function(x) {
 
   stop("Specification must be a character string, character vector, or formula",
        call. = FALSE)
-}
-
-#' Check if Component is Part of Object Specification
-#'
-#' Determines whether a variance component is part of the object of measurement
-#' specification (which can include multiple components).
-#'
-#' @param component Character string naming the variance component.
-#' @param object_spec Character vector of object component names.
-#' @return TRUE if the component is part of the object specification.
-#'
-#' @keywords internal
-is_object_component <- function(component, object_spec) {
-  component %in% object_spec
-}
-
-#' Check if Component is Part of Error Specification
-#'
-#' Determines whether a variance component is part of the error specification.
-#'
-#' @param component Character string naming the variance component.
-#' @param error_spec Character vector of error component names, or NULL for default.
-#' @param object_spec Character vector of object component names.
-#' @param vc_all Variance components tibble (for default error calculation).
-#' @return TRUE if the component is part of the error specification.
-#'
-#' @keywords internal
-is_error_component <- function(component, error_spec, object_spec, vc_all) {
-  if (!is.null(error_spec)) {
-    return(component %in% error_spec)
-  }
-
-  !is_object_component(component, object_spec) && component != "Residual"
 }
 
 #' Compute Residual Divisor Excluding the Object of Measurement

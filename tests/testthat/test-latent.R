@@ -20,9 +20,9 @@ test_that("latent returns a data frame", {
 })
 
 test_that("latent validates input type", {
-  expect_error(latent("not a gstudy"), "must be a gstudy or mgstudy object")
-  expect_error(latent(NULL), "must be a gstudy or mgstudy object")
-  expect_error(latent(list()), "must be a gstudy or mgstudy object")
+  expect_error(latent("not a gstudy"), "no applicable method")
+  expect_error(latent(NULL), "no applicable method")
+  expect_error(latent(list()), "no applicable method")
 })
 
 test_that("latent works with default universe (object only)", {
@@ -93,10 +93,10 @@ test_that("latent works with lme4 estimator", {
   expect_true("latent" %in% names(result))
 })
 
-test_that("latent works with mom estimator", {
+test_that("latent works with aov estimator", {
   g <- gstudy(score ~ (1 | person) + (1 | rater),
     data = test_data_latent,
-    estimator = "mom"
+    estimator = "aov"
   )
   result <- latent(g)
 
@@ -140,7 +140,7 @@ test_that("latent works with mgstudy objects", {
   )
 
   g <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -153,7 +153,7 @@ test_that("latent works with mgstudy objects", {
   expect_true("latent_score2" %in% names(result))
 })
 
-test_that("latent returns correct structure for mom multivariate", {
+test_that("latent returns correct structure for aov multivariate", {
   test_data_mv <- data.frame(
     score1 = rnorm(100),
     score2 = rnorm(100),
@@ -164,7 +164,7 @@ test_that("latent returns correct structure for mom multivariate", {
   g <- gstudy(
     mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
-    estimator = "mom"
+    estimator = "aov"
   )
 
   result <- latent(g)
@@ -187,7 +187,7 @@ test_that("latent returns wide format for mgstudy", {
   )
 
   g <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )

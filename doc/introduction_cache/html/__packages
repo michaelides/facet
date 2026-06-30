@@ -2,3 +2,6 @@ facet
 broom
 dplyr
 tidyr
+Rcpp
+brms
+posterior

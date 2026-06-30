@@ -15,6 +15,7 @@ NULL
 #' @return Invisibly returns x.
 #' @export
 #' @rdname print.gstudy
+# NOTE: print.mgstudy and summary.mgstudy share ~30% of their bodies (sample-size info, VC printing) but the structures differ enough (per-dim loop, cor/cov output) that a clean dedup would touch 4 methods' output. Leave the duplication until the display tests (#27 in audit) are revisited.
 print.gstudy <- function(x, digits = 4, scale = c("variance", "sd"), ...) {
   scale <- match.arg(scale)
 
@@ -1675,55 +1676,6 @@ ranef.gstudy <- function(object, ...) {
 #' @export
 ranef.mgstudy <- ranef.gstudy
 
-#' Pairs Method for gstudy Objects
-#'
-#' Wrapper for pairs.brmsfit to visualize parameter pairs from a gstudy
-#' object that was fit with the brms estimator.
-#'
-#' @param x A gstudy object.
-#' @param ... Additional arguments passed to pairs.brmsfit.
-#' @return The result of pairs.brmsfit.
-#' @export
-#' @rdname pairs.gstudy
-pairs.gstudy <- function(x, ...) {
-  if (x$estimator != "brms") {
-    stop("pairs.gstudy only works with gstudy objects fit with the brms estimator", call. = FALSE)
-  }
-
-  if (!inherits(x$model, "brmsfit")) {
-    stop("Model in gstudy object is not a brmsfit object", call. = FALSE)
-  }
-
-  pairs(x$model, ...)
-}
-
-#' Extract Draws from gstudy Objects
-#'
-#' Extract posterior draws from a gstudy object that was fit with the brms estimator.
-#' This is a wrapper around brms::as_draws_matrix.
-#'
-#' @param object A gstudy object.
-#' @param ... Additional arguments passed to brms::as_draws_matrix.
-#' @return A posterior draws_matrix object containing posterior draws for all model parameters.
-#' @export
-#' @rdname extract_draws.gstudy
-extract_draws.gstudy <- function(object, ...) {
-  if (!inherits(object, "gstudy")) {
-    stop("object must be a gstudy object", call. = FALSE)
-  }
-
-  if (object$estimator != "brms") {
-    stop("extract_draws.gstudy only works with gstudy objects fit with the brms estimator", call. = FALSE)
-  }
-
-  if (!inherits(object$model, "brmsfit")) {
-    stop("Model in gstudy object is not a brmsfit object", call. = FALSE)
-  }
-
-  brms::as_draws_matrix(object$model, ...)
-}
-
-
 #' @export
 extract_grand_mean <- function(gstudy_obj) {
   UseMethod("extract_grand_mean")
@@ -1741,7 +1693,7 @@ extract_grand_mean.gstudy <- function(gstudy_obj) {
     } else if ("Intercept" %in% names(fe)) {
       return(Intercept = fe["Intercept"])
     }
-  } else if (estimator == "brms") {
+  } else   if (estimator == "brms") {
     fe <- brms::fixef(model)
     if ("Intercept" %in% rownames(fe)) {
       return(Intercept = fe["Intercept", "Estimate"])

@@ -1,18 +1,3 @@
-#' Example Dataset for Cronbach's Alpha
-#'
-#' A simulated dataset containing responses for a simple person-by-item design,
-#' suitable for demonstrating Cronbach's alpha and simple G-studies.
-#'
-#' @format A data frame with 2000 rows and 4 variables:
-#' \describe{
-#'   \item{Employee_ID}{Integer identifier for the employee}
-#'   \item{i}{Item identifier (e.g., "Item_1")}
-#'   \item{y}{Response value (numeric)}
-#'   \item{p}{Person identifier (e.g., "p 1")}
-#' }
-#' @source Simulated data.
-"alpha_example"
-
 #' Brennan's (2001) Generalizability Theory Example Data
 #'
 #' A classic dataset from Brennan (2001) used to illustrate a Person crossed

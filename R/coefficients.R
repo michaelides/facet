@@ -62,7 +62,10 @@ compute_component_scale_factor <- function(comp, n, object_spec, n_provided, res
     return(1)
   }
 
-  if (n_provided && length(n) > 0) {
+  # ponytail: scale whenever n is non-empty (mirrors calculate_divided_variance used
+  # by the aov/lme4 path). n_provided is retained for API stability but is a no-op
+  # gate — auto-derived n must also scale.
+  if (length(n) > 0) {
     if (comp == "Residual") {
       return(compute_residual_divisor(residual_is, n, object_spec))
     }
@@ -528,10 +531,11 @@ calculate_coefficients <- function(vc, n = NULL, object = NULL, error = NULL,
     }
 
     # For relative error, exclude universe components (not just object)
-    sigma2_delta <- compute_relative_error(vc_modified, universe_spec, error_spec, agg_facets, residual_is)
+    cls <- classify_error_components(vc_modified$component, universe_spec, error_spec, agg_facets)
+    sigma2_delta <- sum(vc_modified$var[cls$is_relative_error], na.rm = TRUE)
 
     # For absolute error, exclude universe components (not just object)
-    sigma2_delta_abs <- compute_absolute_error(vc_modified, universe_spec, error_spec, agg_facets, residual_is)
+    sigma2_delta_abs <- sum(vc_modified$var[cls$is_absolute_error], na.rm = TRUE)
 
     g <- uni / (uni + sigma2_delta)
 
@@ -585,67 +589,10 @@ calculate_coefficients <- function(vc, n = NULL, object = NULL, error = NULL,
   result_df
 }
 
-
-#' Compute Relative Error Variance
-#'
-#' Calculates the relative error variance for a D-study design.
-#' Relative error includes variance components that affect relative rankings
-#' (interactions with the universe components).
-#'
-#' @param vc Variance components tibble.
-#' @param universe_spec Character vector of universe component names.
-#' @param error_spec Character vector of error component names, or NULL for default.
-#' @return The relative error variance.
-#'
-#' @keywords internal
-compute_relative_error <- function(vc, universe_spec, error_spec = NULL, agg_facets = NULL, residual_is = NULL) {
-  components <- vc$component
-  classification <- classify_error_components(components, universe_spec, error_spec, agg_facets)
-  sum(vc$var[classification$is_relative_error], na.rm = TRUE)
-}
-
-#' Compute Absolute Error Variance
-#'
-#' Calculates the absolute error variance for a D-study design.
-#' Absolute error includes all variance components that affect absolute scores
-#' (all components except the universe components).
-#'
-#' @param vc Variance components tibble.
-#' @param universe_spec Character vector of universe component names.
-#' @param error_spec Character vector of error component names, or NULL for default.
-#' @return The absolute error variance.
-#'
-#' @keywords internal
-compute_absolute_error <- function(vc, universe_spec, error_spec = NULL, agg_facets = NULL, residual_is = NULL) {
-  components <- vc$component
-  classification <- classify_error_components(components, universe_spec, error_spec, agg_facets)
-  sum(vc$var[classification$is_absolute_error], na.rm = TRUE)
-}
-
-#' Identify Error Components for D-Study (Internal)
-#'
-#' Determines which variance components belong to relative and absolute error.
-#' This consolidates logic used by both point-estimate and draw-based computations.
-#'
-#' @param components Character vector of component names
-#' @param universe_spec Character vector of universe components
-#' @param error_spec Character vector of explicit error components (or NULL)
-#' @param agg_facets Character vector of aggregation facets (or NULL)
-#'
-#' @return List with `is_relative_error` and `is_absolute_error` logical vectors
-#'
-#' @keywords internal
-identify_error_components_for_draws <- function(components, universe_spec, error_spec = NULL,
-                                                agg_facets = NULL) {
-  classify_error_components(components, universe_spec, error_spec, agg_facets)
-}
-
 #' Classify Error Components for D-Study
 #'
 #' Unified function that determines which variance components belong to
-#' relative and absolute error, consolidating the logic previously
-#' duplicated across `compute_relative_error()`, `compute_absolute_error()`,
-#' and `identify_error_components_for_draws()`.
+#' relative and absolute error.
 #'
 #' @param components Character vector of component names.
 #' @param universe_spec Character vector of universe components.

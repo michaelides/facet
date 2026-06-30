@@ -24,21 +24,13 @@ select_estimator <- function(formula, estimator = c("auto", "lme4", "brms", "aov
   is_mv <- is_multivariate(formula)
 
   if (estimator == "auto") {
-    # Use brms for multivariate, lme4 for univariate (mom is not default)
+    # Use brms for multivariate, lme4 for univariate (aov is not default)
     if (is_mv) {
-      # Prefer brms for multivariate but allow mom
-      if (requireNamespace("brms", quietly = TRUE)) {
-        return("brms")
-      } else {
-        # Fall back to mom if brms not available
-        return("aov")
-      }
+      return("brms")
     } else {
       # Default to lme4 for univariate (faster)
       if (requireNamespace("lme4", quietly = TRUE)) {
         return("lme4")
-      } else if (requireNamespace("brms", quietly = TRUE)) {
-        return("brms")
       } else {
         return("aov")
       }
@@ -48,9 +40,6 @@ select_estimator <- function(formula, estimator = c("auto", "lme4", "brms", "aov
   # Check if requested estimator is available
   if (estimator == "lme4" && !requireNamespace("lme4", quietly = TRUE)) {
     stop("Package 'lme4' is required for the lme4 estimator.", call. = FALSE)
-  }
-  if (estimator == "brms" && !requireNamespace("brms", quietly = TRUE)) {
-    stop("Package 'brms' is required for the brms estimator.", call. = FALSE)
   }
 
   # aov estimator is always available (uses base R)
@@ -125,17 +114,13 @@ fit_lme4 <- function(formula, data, ...) {
 #'
 #' @param formula A formula for the model (can be brmsformula).
 #' @param data A data frame.
-#' @param prior A brmsprior object or list of priors as created by [set_prior()]
+#' @param prior A brmsprior object or list of priors as created by [brms::set_prior()]
 #'   or related functions. If NULL, default priors are used.
 #' @param ... Additional arguments passed to [brms::brm()].
 #' @return A fitted brmsfit object.
 #'
 #' @keywords internal
 fit_brms <- function(formula, data, prior = NULL, ...) {
-  if (!requireNamespace("brms", quietly = TRUE)) {
-    stop("Package 'brms' is required.", call. = FALSE)
-  }
-
   formula_char <- paste(deparse(formula), collapse = " ")
   has_set_rescor_in_formula <- grepl("set_rescor\\s*\\(", formula_char)
 
@@ -144,14 +129,14 @@ fit_brms <- function(formula, data, prior = NULL, ...) {
       "'set_rescor()' should not be part of the formula right-hand side.\n",
       "Use bf() to create a brmsformula and add set_rescor() with '+':\n",
       "  bf(mvbind(y1, y2) ~ (1|person)) + set_rescor(TRUE)\n",
-      "Or use brms::bf() if bf is not available:\n",
-      "  brms::bf(mvbind(y1, y2) ~ (1|person)) + brms::set_rescor(TRUE)",
+      "Or use bf() if bf is not available:\n",
+      "  bf(mvbind(y1, y2) ~ (1|person)) + set_rescor(TRUE)",
       call. = FALSE
     )
   }
 
   if (is_multivariate(formula) && !inherits(formula, "brmsformula") && !inherits(formula, "mvbrmsformula")) {
-    formula <- brms::bf(formula)
+    formula <- bf(formula)
   }
 
   args <- list(...)
@@ -174,7 +159,7 @@ fit_brms <- function(formula, data, prior = NULL, ...) {
 
   model <- tryCatch(
     {
-      do.call(brms::brm, args)
+      do.call(brm, args)
     },
     error = function(e) {
       stop("Error fitting model with brms: ", e$message, call. = FALSE)

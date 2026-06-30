@@ -13,6 +13,31 @@ First, load `facet` and one of the built-in datasets, `brennan`.
 ``` r
 
 library(facet)
+#> Loading required package: brms
+#> Loading required package: Rcpp
+#> Loading 'brms' package (version 2.23.0). Useful instructions
+#> can be found by typing help('brms'). A more detailed introduction
+#> to the package is available through vignette('brms_overview').
+#> 
+#> Attaching package: 'brms'
+#> The following object is masked from 'package:stats':
+#> 
+#>     ar
+#> Loading required package: posterior
+#> This is posterior version 1.7.0
+#> 
+#> Attaching package: 'posterior'
+#> The following objects are masked from 'package:stats':
+#> 
+#>     mad, sd, var
+#> The following objects are masked from 'package:base':
+#> 
+#>     %in%, match
+#> 
+#> Attaching package: 'facet'
+#> The following objects are masked from 'package:brms':
+#> 
+#>     ranef, VarCorr
 data(brennan)
 head(brennan)
 #>   Task Person Rater Score y

@@ -117,7 +117,7 @@ proper multivariate normal distributions.
 \subsection{Format Options}{
 \itemize{
 \item \strong{Wide format}: Multiple outcome columns (\code{y1}, \code{y2}, ...) - suitable for
-\code{mvbind()} syntax in \code{gstudy()}
+\code{brms::mvbind()} syntax in \code{gstudy()}
 \item \strong{Long format}: Single outcome column with dimension indicator - suitable for
 brms long-format models like \code{score ~ 0 + dimension + (0+dimension|facet)}
 }

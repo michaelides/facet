@@ -204,21 +204,15 @@ extract_vc_lme4 <- function(model, ci_method = "none", conf_level = 0.95,
 #' }
 #'
 #' @keywords internal
+# NOTE: extract_vc_brms / extract_vc_brms_long_format (wide-vs-long) and extract_covariances_brms / extract_covariances_brms_long_format share ~70% of their bodies; one outer dispatcher with a `format` arg would consolidate ~370 lines. Defer: the merge risks breaking the round-to-4 display tests on actual variance values. Revisit when test coverage gets coverage of the long-format path.
 extract_vc_brms <- function(model, conf_level = 0.95, formula = NULL) {
-  if (!requireNamespace("brms", quietly = TRUE)) {
-    stop("Package 'brms' is required.", call. = FALSE)
-  }
-  if (!requireNamespace("posterior", quietly = TRUE)) {
-    stop("Package 'posterior' is required.", call. = FALSE)
-  }
-
   model_summary <- suppressWarnings(summary(model))
   random_summary <- model_summary$random
   spec_pars <- model_summary$spec_pars
 
   vc <- brms::VarCorr(model)
 
-  draws <- brms::as_draws_matrix(model)
+  draws <- as_draws_matrix(model)
 
   resp_names <- NULL
 
@@ -433,7 +427,7 @@ extract_single_variance_from_draws <- function(draws, grp, resp, type,
     }
   }
 
-  sd_draws <- posterior::extract_variable(draws, param_name)
+  sd_draws <- extract_variable(draws, param_name)
 
   var_draws <- sd_draws^2
 
@@ -714,28 +708,6 @@ summarize_cov <- function(cov_tibble, digits = 4) {
   summary_df
 }
 
-
-#' Compute Variance Component Percentages
-#'
-#' Calculates the percentage of total variance accounted for by each component.
-#'
-#' @param vc A tibble of variance components with a "var" column.
-#' @return The input tibble with an added "pct" column.
-#'
-#' @keywords internal
-compute_vc_percentages <- function(vc) {
-  if (!"var" %in% names(vc)) {
-    stop("Variance components tibble must have a 'var' column",
-      call. = FALSE
-    )
-  }
-
-  total_var <- sum(vc$var, na.rm = TRUE)
-  vc$pct <- (vc$var / total_var) * 100
-
-  vc
-}
-
 #' Reorder Variance Components to Match Formula Order
 #'
 #' Reorders the variance components tibble to follow the user-specified
@@ -833,10 +805,6 @@ reorder_variance_components <- function(vc, facet_specs) {
 #'
 #' @keywords internal
 extract_correlations_brms <- function(model) {
-  if (!requireNamespace("brms", quietly = TRUE)) {
-    stop("Package 'brms' is required.", call. = FALSE)
-  }
-
   vc <- brms::VarCorr(model)
   model_summary <- suppressWarnings(summary(model))
   random_summary <- model_summary$random
@@ -1009,14 +977,7 @@ extract_correlations_brms <- function(model) {
 #'
 #' @keywords internal
 extract_covariances_brms <- function(model) {
-  if (!requireNamespace("brms", quietly = TRUE)) {
-    stop("Package 'brms' is required.", call. = FALSE)
-  }
-  if (!requireNamespace("posterior", quietly = TRUE)) {
-    stop("Package 'posterior' is required.", call. = FALSE)
-  }
-
-  draws <- brms::as_draws_matrix(model)
+  draws <- as_draws_matrix(model)
   model_summary <- suppressWarnings(summary(model))
   random_summary <- model_summary$random
   spec_pars <- model_summary$spec_pars
@@ -1148,7 +1109,7 @@ extract_covariances_brms <- function(model) {
     )
     for (pname in possible_names) {
       if (pname %in% colnames(draws)) {
-        return(posterior::extract_variable(draws, pname))
+        return(extract_variable(draws, pname))
       }
     }
     NULL
@@ -1161,7 +1122,7 @@ extract_covariances_brms <- function(model) {
     )
     for (pname in possible_names) {
       if (pname %in% colnames(draws)) {
-        return(posterior::extract_variable(draws, pname))
+        return(extract_variable(draws, pname))
       }
     }
     NULL
@@ -1169,7 +1130,7 @@ extract_covariances_brms <- function(model) {
 
   sigma_draws <- list()
   for (resp in resp_names) {
-    sigma_draws[[resp]] <- posterior::extract_variable(draws, paste0("sigma_", resp))
+    sigma_draws[[resp]] <- extract_variable(draws, paste0("sigma_", resp))
   }
 
   if ("rescor" %in% colnames(draws) || any(grepl("^rescor[(]", colnames(draws))) || any(grepl("^rescor_", colnames(draws)))) {
@@ -1189,7 +1150,7 @@ extract_covariances_brms <- function(model) {
         )
         for (pname in possible_names) {
           if (pname %in% colnames(draws)) {
-            cor_draws <- posterior::extract_variable(draws, pname)
+            cor_draws <- extract_variable(draws, pname)
             break
           }
         }
@@ -1307,18 +1268,11 @@ extract_covariances_brms <- function(model) {
 #'
 #' @keywords internal
 extract_covariance_draws <- function(model, dimensions) {
-  if (!requireNamespace("brms", quietly = TRUE)) {
-    stop("Package 'brms' is required.", call. = FALSE)
-  }
-  if (!requireNamespace("posterior", quietly = TRUE)) {
-    stop("Package 'posterior' is required.", call. = FALSE)
-  }
-
   if (!inherits(model, "brmsfit")) {
     stop("model must be a brmsfit object", call. = FALSE)
   }
 
-  draws <- brms::as_draws_matrix(model)
+  draws <- as_draws_matrix(model)
   n_dim <- length(dimensions)
 
   result <- list(
@@ -1339,7 +1293,7 @@ extract_covariance_draws <- function(model, dimensions) {
     )
     for (param_name in param_candidates) {
       if (param_name %in% colnames(draws)) {
-        sd_vals <- posterior::extract_variable(draws, param_name)
+        sd_vals <- extract_variable(draws, param_name)
         if (grepl("^b_sigma_", param_name)) {
           sd_vals <- exp(sd_vals)
         }
@@ -1356,9 +1310,9 @@ extract_covariance_draws <- function(model, dimensions) {
 
       cor_draws <- NULL
       if (param_name %in% colnames(draws)) {
-        cor_draws <- posterior::extract_variable(draws, param_name)
+        cor_draws <- extract_variable(draws, param_name)
       } else if (alt_name %in% colnames(draws)) {
-        cor_draws <- posterior::extract_variable(draws, alt_name)
+        cor_draws <- extract_variable(draws, alt_name)
       }
 
       if (!is.null(cor_draws) && !is.null(sigma_draws[[dimensions[i]]]) && !is.null(sigma_draws[[dimensions[j]]])) {
@@ -1385,13 +1339,13 @@ extract_covariance_draws <- function(model, dimensions) {
         alt_long <- paste0("cor_", grp, "[", dimensions[i], ",", dimensions[j], "]")
 
         if (param_wide %in% colnames(draws)) {
-          cor_draws <- posterior::extract_variable(draws, param_wide)
+          cor_draws <- extract_variable(draws, param_wide)
         } else if (alt_wide %in% colnames(draws)) {
-          cor_draws <- posterior::extract_variable(draws, alt_wide)
+          cor_draws <- extract_variable(draws, alt_wide)
         } else if (param_long %in% colnames(draws)) {
-          cor_draws <- posterior::extract_variable(draws, param_long)
+          cor_draws <- extract_variable(draws, param_long)
         } else if (alt_long %in% colnames(draws)) {
-          cor_draws <- posterior::extract_variable(draws, alt_long)
+          cor_draws <- extract_variable(draws, alt_long)
         }
 
         if (!is.null(cor_draws)) {
@@ -1409,13 +1363,13 @@ extract_covariance_draws <- function(model, dimensions) {
 
           for (sd_param in sd_param1_candidates) {
             if (sd_param %in% colnames(draws)) {
-              sd_draws1 <- posterior::extract_variable(draws, sd_param)
+              sd_draws1 <- extract_variable(draws, sd_param)
               break
             }
           }
           for (sd_param in sd_param2_candidates) {
             if (sd_param %in% colnames(draws)) {
-              sd_draws2 <- posterior::extract_variable(draws, sd_param)
+              sd_draws2 <- extract_variable(draws, sd_param)
               break
             }
           }
@@ -1646,18 +1600,11 @@ extract_covariances_aov <- function(model) {
 #'
 #' @keywords internal
 extract_vc_brms_long_format <- function(model, conf_level = 0.95, formula = NULL, dimension_var = NULL, data = NULL) {
-  if (!requireNamespace("brms", quietly = TRUE)) {
-    stop("Package 'brms' is required.", call. = FALSE)
-  }
-  if (!requireNamespace("posterior", quietly = TRUE)) {
-    stop("Package 'posterior' is required.", call. = FALSE)
-  }
-
   if (is.null(dimension_var) || is.null(data)) {
     stop("dimension_var and data must be provided for long-format multivariate models.", call. = FALSE)
   }
 
-  draws <- brms::as_draws_matrix(model)
+  draws <- as_draws_matrix(model)
   model_summary <- suppressWarnings(summary(model))
   random_summary <- model_summary$random
   spec_pars <- model_summary$spec_pars
@@ -1793,11 +1740,7 @@ extract_vc_brms_long_format <- function(model, conf_level = 0.95, formula = NULL
 #'
 #' @keywords internal
 detect_sigma_log_link <- function(model) {
-  if (!requireNamespace("brms", quietly = TRUE)) {
-    return(FALSE)
-  }
-
-  draws <- brms::as_draws_matrix(model)
+  draws <- as_draws_matrix(model)
   param_names <- colnames(draws)
 
   has_b_sigma <- any(grepl("^b_sigma_", param_names))
@@ -1868,7 +1811,7 @@ extract_single_variance_from_draws_long_format <- function(draws, grp, resp, typ
     }
   }
 
-  draws_values <- posterior::extract_variable(draws, param_name)
+  draws_values <- extract_variable(draws, param_name)
 
   if (grp == "residual__" && grepl("^b_sigma_", param_name)) {
     sd_draws <- exp(draws_values)
@@ -1925,12 +1868,8 @@ extract_single_variance_from_draws_long_format <- function(draws, grp, resp, typ
 }
 
 extract_correlations_brms_long_format <- function(model, dimension_var, data) {
-  if (!requireNamespace("brms", quietly = TRUE)) {
-    return(NULL)
-  }
-
   draws <- tryCatch(
-    brms::as_draws_matrix(model),
+    as_draws_matrix(model),
     error = function(e) NULL
   )
 
@@ -1962,7 +1901,7 @@ extract_correlations_brms_long_format <- function(model, dimension_var, data) {
       }
 
       cor_draws <- tryCatch(
-        posterior::extract_variable(draws, param),
+        extract_variable(draws, param),
         error = function(e) NULL
       )
 
@@ -2026,17 +1965,8 @@ extract_correlations_brms_long_format <- function(model, dimension_var, data) {
 #'
 #' @keywords internal
 extract_covariances_brms_long_format <- function(model, dimension_var, data, vc = NULL) {
-  if (!requireNamespace("brms", quietly = TRUE)) {
-    return(list(
-      residual_cov = NULL,
-      random_effect_cov = list(),
-      residual_cov_matrix = NULL,
-      random_effect_cov_matrix = list()
-    ))
-  }
-
   draws <- tryCatch(
-    brms::as_draws_matrix(model),
+    as_draws_matrix(model),
     error = function(e) NULL
   )
 
@@ -2095,7 +2025,7 @@ extract_covariances_brms_long_format <- function(model, dimension_var, data, vc 
     )
     for (pname in possible_names) {
       if (pname %in% colnames(draws)) {
-        sd_vals <- posterior::extract_variable(draws, pname)
+        sd_vals <- extract_variable(draws, pname)
         if (grepl("^b_sigma_", pname)) {
           sd_vals <- exp(sd_vals)
         }
@@ -2115,7 +2045,7 @@ extract_covariances_brms_long_format <- function(model, dimension_var, data, vc 
       dim1 <- match_result[2]
       dim2 <- match_result[3]
       key <- paste0(dim1, "_", dim2)
-      rescor_draws_list[[key]] <- posterior::extract_variable(draws, param)
+      rescor_draws_list[[key]] <- extract_variable(draws, param)
     }
   }
 
@@ -2211,7 +2141,7 @@ extract_covariances_brms_long_format <- function(model, dimension_var, data, vc 
         }
 
         cor_draws <- tryCatch(
-          posterior::extract_variable(draws, param),
+          extract_variable(draws, param),
           error = function(e) NULL
         )
 
@@ -2241,7 +2171,7 @@ extract_covariances_brms_long_format <- function(model, dimension_var, data, vc 
         }
 
         cor_draws <- tryCatch(
-          posterior::extract_variable(draws, param),
+          extract_variable(draws, param),
           error = function(e) NULL
         )
 
@@ -2281,7 +2211,7 @@ extract_covariances_brms_long_format <- function(model, dimension_var, data, vc 
         }
 
         sd_draws <- tryCatch(
-          posterior::extract_variable(draws, param),
+          extract_variable(draws, param),
           error = function(e) NULL
         )
 

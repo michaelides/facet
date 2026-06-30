@@ -155,7 +155,7 @@ prepare_ranef_lme4 <- function(model, ci_level = 0.95) {
 
     results <- lapply(seq_len(n_params), function(j) {
       estimates <- re_mat[, j]
-      ses <- sqrt(squeeze(post_var[, j, j], .Machine$double.eps))
+      ses <- sqrt(pmax(pmin(post_var[, j, j], 1 - .Machine$double.eps), .Machine$double.eps))
 
       z <- qnorm(1 - (1 - ci_level) / 2)
 
@@ -179,10 +179,6 @@ prepare_ranef_lme4 <- function(model, ci_level = 0.95) {
 }
 
 prepare_ranef_brms <- function(model, ci_level = 0.95) {
-  if (!requireNamespace("brms", quietly = TRUE)) {
-    stop("Package 'brms' is required.", call. = FALSE)
-  }
-
   rr <- brms::ranef(model, summary = FALSE)
 
   if (length(rr) == 0) {
@@ -225,8 +221,4 @@ prepare_ranef_brms <- function(model, ci_level = 0.95) {
   })
 
   do.call(rbind, df_all)
-}
-
-squeeze <- function(x, eps) {
-  pmax(pmin(x, 1 - eps), eps)
 }

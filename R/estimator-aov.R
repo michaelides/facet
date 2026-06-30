@@ -568,6 +568,7 @@ compute_n_effective <- function(source, n_total, facet_n, random_facets, crossin
 #'   (e.g. "Rater"), as produced by [adapt_aov_formula()].
 #'
 #' @keywords internal
+# NOTE: 135 lines EMS-equation algebra; each block is a published EMS identity, leave until unbalanced-path unit test lands.
 compute_aov_vc_from_results <- function(anova_results, data, response,
                                          random_facets,
                                          random_facet_specs = NULL,
@@ -1690,119 +1691,6 @@ compute_aov_multivariate_correlations <- function(data, responses, random_facets
     }
   }
   result
-}
-
-#' Build aov Formula from lme4-style Formula
-#'
-#' @keywords internal
-extract_design_info <- function(anova_table, random_facets) {
-  # Get row names from ANOVA table (excluding Intercept and Error)
-  row_names <- rownames(anova_table)
-
-  # Identify the sources
-  sources <- row_names[!row_names %in% c("Intercept", "Residuals")]
-
-  # Determine which are facets vs interactions
-  info <- list(
-    sources = sources,
-    n_sources = length(sources),
-    df = anova_table$Df,
-    ms = anova_table$`Mean Sq`
-  )
-
-  info
-}
-
-#' Compute Variance Components from ANOVA Table using ANOVA-based Estimation
-#'
-#' @keywords internal
-compute_aov_variance_components <- function(anova_table, design_info) {
-  # Get sources (excluding intercept and residuals)
-  sources <- rownames(anova_table)
-  sources <- sources[!sources %in% c("Intercept", "Residuals")]
-
-  if (length(sources) == 0) {
-    stop("No variance components to extract from ANOVA table", call. = FALSE)
-  }
-
-  # Extract df and MS for each source
-  df_vec <- anova_table$Df[sources]
-  ms_vec <- anova_table$`Mean Sq`[sources]
-
-  # Get residual df and ms
-  resid_idx <- which(rownames(anova_table) == "Residuals")
-  if (length(resid_idx) == 0) {
-    stop("No residual term found in ANOVA table", call. = FALSE)
-  }
-  resid_df <- anova_table$Df[resid_idx]
-  resid_ms <- anova_table$`Mean Sq`[resid_idx]
-
-  # For method of moments, the variance component is estimated as:
-  # sigma^2 = MS_between - MS_within / n
-  # where n is the number of observations per group
-
-  # Build a simple model: each source's variance component
-  # This is a simplified version - full implementation would build EMS matrix
-
-  results <- list()
-
-  for (i in seq_along(sources)) {
-    source <- sources[i]
-    df <- df_vec[i]
-    ms <- ms_vec[i]
-
-    # Determine if this is a main effect or interaction
-    type <- if (grepl(":", source)) "interaction" else "main"
-
-    # Simple MoM estimate: var = (MS - residual_MS) / n_effective
-    # For a balanced design, n_effective = total_n / (df + 1)
-    # This is simplified - proper implementation needs EMS system
-
-    # Use residual MS as estimate if MS < resid_MS (can happen with MoM)
-    var_est <- max(0, (ms - resid_ms))
-
-    # Compute approximate degrees of freedom using Satterthwaite
-    # df approx = (MS - resid_MS)^2 / (MS^2/df + resid_MS^2/resid_df)
-    if (var_est > 0 && ms > resid_ms) {
-      num <- (ms - resid_ms)^2
-      denom <- (ms^2 / df) + (resid_ms^2 / resid_df)
-      approx_df <- num / denom
-    } else {
-      approx_df <- df
-    }
-
-    results[[length(results) + 1]] <- data.frame(
-      component = source,
-      facet = source,
-      type = type,
-      var = var_est,
-      df = df,
-      ms = ms,
-      approx_df = approx_df,
-      stringsAsFactors = FALSE
-    )
-  }
-
-  # Add residual variance
-  results[[length(results) + 1]] <- data.frame(
-    component = "Residual",
-    facet = "Residual",
-    type = "residual",
-    var = resid_ms,
-    df = resid_df,
-    ms = resid_ms,
-    approx_df = resid_df,
-    stringsAsFactors = FALSE
-  )
-
-  vc_df <- do.call(rbind, results)
-  vc_tibble <- tibble::as_tibble(vc_df)
-
-  # Calculate percentage of total variance
-  total_var <- sum(vc_tibble$var, na.rm = TRUE)
-  vc_tibble$pct <- (vc_tibble$var / total_var) * 100
-
-  vc_tibble
 }
 
 #' Extract Variance Components from ANOVA-based Estimation Fit

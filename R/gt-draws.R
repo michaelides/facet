@@ -76,7 +76,7 @@ gt_draws.gstudy <- function(object, components = NULL, dims = NULL, n = NULL, ..
     stop("Model in gstudy object is not a brmsfit object", call. = FALSE)
   }
 
-  draws <- brms::as_draws_matrix(object$model)
+  draws <- as_draws_matrix(object$model)
   n_draws <- nrow(draws)
 
   vc_draws <- extract_variance_draws(object, draws)

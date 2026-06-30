@@ -20,7 +20,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">facet</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.8</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.11</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -86,7 +86,7 @@ measurement procedures accordingly.</p>
 conducting G-theory analyses using variance component models. It
 supports three estimation estimators: frequentist approaches using
 <strong>lme4</strong> (Restricted Maximum Likelihood) and
-<strong>mom</strong> (ANOVA-based Estimation/ANOVA-based), and Bayesian
+<strong>aov</strong> (ANOVA-based Estimation/ANOVA-based), and Bayesian
 estimation using <strong>brms</strong> (No-U-Turn Sampler/Hamiltonian
 Monte Carlo via Stan). The package provides a unified interface for
 univariate and multivariate designs, with full support for G-studies,
@@ -313,7 +313,7 @@ omitted.</strong> When an interaction has as many unique combinations as
 observations (i.e., one observation per cell), the interaction is
 algebraically indistinguishable from the residual error. The
 <code>lme4</code> estimator will refuse to fit such a model, and the
-<code>mom</code> and <code>brms</code> estimators will silently absorb
+<code>aov</code> and <code>brms</code> estimators will silently absorb
 that interaction into the residual. The correct specification is to
 leave it out of the formula. In every built-in dataset that has one
 observation per fully crossed cell, the highest-order interaction is
@@ -408,7 +408,7 @@ coefficients computed from them. Cronbach, Gleser, Nanda, &amp;
 Rajaratnam (1972) and Brennan (2001) are emphatic on this point—a
 properly specified G-theory model includes every estimable interaction
 by design. Over-specifying (adding a confounded interaction) is detected
-and rejected by <code>lme4</code>; with <code>mom</code> or
+and rejected by <code>lme4</code>; with <code>aov</code> or
 <code>brms</code> it is silently absorbed into the residual, which is
 harmless but obscures the model structure. The canonical formulas in
 this vignette always take the middle path: every estimable interaction
@@ -574,13 +574,13 @@ same sample size (balanced design). Each dimension is a separate
 column:</p>
 <div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="co"># Wide format: Task1, Task2, Task3 as separate columns</span></span>
-<span><span class="fu"><a href="../reference/gstudy.html">gstudy</a></span><span class="op">(</span><span class="fu"><a href="../reference/mvbind.html">mvbind</a></span><span class="op">(</span><span class="va">Task1</span>, <span class="va">Task2</span>, <span class="va">Task3</span><span class="op">)</span> <span class="op">~</span> <span class="op">(</span><span class="fl">1</span><span class="op">|</span><span class="va">Person</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span><span class="fl">1</span><span class="op">|</span><span class="va">Rater</span><span class="op">)</span>, data <span class="op">=</span> <span class="va">data_wide</span><span class="op">)</span></span></code></pre></div>
+<span><span class="fu"><a href="../reference/gstudy.html">gstudy</a></span><span class="op">(</span><span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/mvbind.html" class="external-link">mvbind</a></span><span class="op">(</span><span class="va">Task1</span>, <span class="va">Task2</span>, <span class="va">Task3</span><span class="op">)</span> <span class="op">~</span> <span class="op">(</span><span class="fl">1</span><span class="op">|</span><span class="va">Person</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span><span class="fl">1</span><span class="op">|</span><span class="va">Rater</span><span class="op">)</span>, data <span class="op">=</span> <span class="va">data_wide</span><span class="op">)</span></span></code></pre></div>
 <p><strong>Long-format</strong> models allow different sample sizes per
 dimension (unbalanced designs). A single score column with a dimension
 indicator:</p>
 <div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="co"># Long format: single Score column with Subtest indicator</span></span>
-<span><span class="fu"><a href="../reference/gstudy.html">gstudy</a></span><span class="op">(</span><span class="fu"><a href="../reference/bf.html">bf</a></span><span class="op">(</span><span class="va">Score</span> <span class="op">~</span> <span class="fl">0</span> <span class="op">+</span> <span class="va">Subtest</span> <span class="op">+</span> <span class="op">(</span><span class="fl">0</span><span class="op">+</span><span class="va">Subtest</span><span class="op">|</span><span class="va">r</span><span class="op">|</span><span class="va">Person</span><span class="op">)</span>, <span class="va">sigma</span> <span class="op">~</span> <span class="fl">0</span> <span class="op">+</span> <span class="va">Subtest</span><span class="op">)</span>,</span>
+<span><span class="fu"><a href="../reference/gstudy.html">gstudy</a></span><span class="op">(</span><span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/brmsformula.html" class="external-link">bf</a></span><span class="op">(</span><span class="va">Score</span> <span class="op">~</span> <span class="fl">0</span> <span class="op">+</span> <span class="va">Subtest</span> <span class="op">+</span> <span class="op">(</span><span class="fl">0</span><span class="op">+</span><span class="va">Subtest</span><span class="op">|</span><span class="va">r</span><span class="op">|</span><span class="va">Person</span><span class="op">)</span>, <span class="va">sigma</span> <span class="op">~</span> <span class="fl">0</span> <span class="op">+</span> <span class="va">Subtest</span><span class="op">)</span>,</span>
 <span>       data <span class="op">=</span> <span class="va">data_long</span>, estimator <span class="op">=</span> <span class="st">"brms"</span>,</span>
 <span>       iter <span class="op">=</span> <span class="fl">2000</span>, cores <span class="op">=</span> <span class="fl">4</span>, refresh <span class="op">=</span> <span class="fl">1000</span><span class="op">)</span></span></code></pre></div>
 <p>Long-format models are more flexible but require Bayesian
@@ -1560,13 +1560,12 @@ estimates.</p>
 <span>                 iter <span class="op">=</span> <span class="fl">2000</span>, cores <span class="op">=</span> <span class="fl">4</span>, refresh <span class="op">=</span> <span class="fl">1000</span><span class="op">)</span></span>
 <span></span>
 <span><span class="co"># With custom priors</span></span>
-<span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://github.com/paul-buerkner/brms" class="external-link">brms</a></span><span class="op">)</span></span>
 <span><span class="va">my_prior</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span></span>
-<span>  <span class="fu"><a href="../reference/set_prior.html">set_prior</a></span><span class="op">(</span><span class="st">"exponential(1)"</span>, class <span class="op">=</span> <span class="st">"sd"</span>, group <span class="op">=</span> <span class="st">"Person"</span><span class="op">)</span>,</span>
-<span>  <span class="fu"><a href="../reference/set_prior.html">set_prior</a></span><span class="op">(</span><span class="st">"exponential(0.5)"</span>, class <span class="op">=</span> <span class="st">"sd"</span>, group <span class="op">=</span> <span class="st">"Task"</span><span class="op">)</span>,</span>
-<span>  <span class="fu"><a href="../reference/set_prior.html">set_prior</a></span><span class="op">(</span><span class="st">"exponential(1)"</span>, class <span class="op">=</span> <span class="st">"sd"</span>, group <span class="op">=</span> <span class="st">"Rater"</span><span class="op">)</span>,</span>
-<span>  <span class="fu"><a href="../reference/set_prior.html">set_prior</a></span><span class="op">(</span><span class="st">"exponential(1)"</span>, class <span class="op">=</span> <span class="st">"sd"</span>, group <span class="op">=</span> <span class="st">"Person:Task"</span><span class="op">)</span>,</span>
-<span>  <span class="fu"><a href="../reference/set_prior.html">set_prior</a></span><span class="op">(</span><span class="st">"exponential(1)"</span>, class <span class="op">=</span> <span class="st">"sigma"</span><span class="op">)</span></span>
+<span>  <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/set_prior.html" class="external-link">set_prior</a></span><span class="op">(</span><span class="st">"exponential(1)"</span>, class <span class="op">=</span> <span class="st">"sd"</span>, group <span class="op">=</span> <span class="st">"Person"</span><span class="op">)</span>,</span>
+<span>  <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/set_prior.html" class="external-link">set_prior</a></span><span class="op">(</span><span class="st">"exponential(0.5)"</span>, class <span class="op">=</span> <span class="st">"sd"</span>, group <span class="op">=</span> <span class="st">"Task"</span><span class="op">)</span>,</span>
+<span>  <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/set_prior.html" class="external-link">set_prior</a></span><span class="op">(</span><span class="st">"exponential(1)"</span>, class <span class="op">=</span> <span class="st">"sd"</span>, group <span class="op">=</span> <span class="st">"Rater"</span><span class="op">)</span>,</span>
+<span>  <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/set_prior.html" class="external-link">set_prior</a></span><span class="op">(</span><span class="st">"exponential(1)"</span>, class <span class="op">=</span> <span class="st">"sd"</span>, group <span class="op">=</span> <span class="st">"Person:Task"</span><span class="op">)</span>,</span>
+<span>  <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/set_prior.html" class="external-link">set_prior</a></span><span class="op">(</span><span class="st">"exponential(1)"</span>, class <span class="op">=</span> <span class="st">"sigma"</span><span class="op">)</span></span>
 <span><span class="op">)</span></span>
 <span><span class="va">g_custom</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/gstudy.html">gstudy</a></span><span class="op">(</span><span class="va">Score</span> <span class="op">~</span> <span class="op">(</span><span class="fl">1</span><span class="op">|</span><span class="va">Person</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span><span class="fl">1</span><span class="op">|</span><span class="va">Task</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span><span class="fl">1</span><span class="op">|</span><span class="va">Rater</span><span class="op">)</span> <span class="op">+</span></span>
 <span>                   <span class="op">(</span><span class="fl">1</span><span class="op">|</span><span class="va">Person</span><span class="op">:</span><span class="va">Task</span><span class="op">)</span>,</span>
@@ -1575,7 +1574,7 @@ estimates.</p>
 <span></span>
 <span><span class="co"># Multivariate Bayesian G-study (requires a fully crossed design;</span></span>
 <span><span class="co"># see the `crossed_wide` data defined in the Multivariate G-Study section)</span></span>
-<span><span class="va">g_mv</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/gstudy.html">gstudy</a></span><span class="op">(</span><span class="fu"><a href="../reference/mvbind.html">mvbind</a></span><span class="op">(</span><span class="va">Task1</span>, <span class="va">Task2</span>, <span class="va">Task3</span><span class="op">)</span> <span class="op">~</span> <span class="op">(</span><span class="fl">1</span><span class="op">|</span><span class="va">Person</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span><span class="fl">1</span><span class="op">|</span><span class="va">Rater</span><span class="op">)</span>,</span>
+<span><span class="va">g_mv</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/gstudy.html">gstudy</a></span><span class="op">(</span><span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/mvbind.html" class="external-link">mvbind</a></span><span class="op">(</span><span class="va">Task1</span>, <span class="va">Task2</span>, <span class="va">Task3</span><span class="op">)</span> <span class="op">~</span> <span class="op">(</span><span class="fl">1</span><span class="op">|</span><span class="va">Person</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span><span class="fl">1</span><span class="op">|</span><span class="va">Rater</span><span class="op">)</span>,</span>
 <span>               data <span class="op">=</span> <span class="va">crossed_wide</span>, estimator <span class="op">=</span> <span class="st">"brms"</span>,</span>
 <span>               iter <span class="op">=</span> <span class="fl">2000</span>, cores <span class="op">=</span> <span class="fl">4</span>, refresh <span class="op">=</span> <span class="fl">1000</span><span class="op">)</span></span></code></pre></div>
 <p>The implementation:</p>
@@ -1637,10 +1636,8 @@ estimates.</p>
 <span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va">facet</span><span class="op">)</span></span>
 <span></span>
 <span><span class="co"># Bayesian estimation</span></span>
-<span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://github.com/paul-buerkner/brms" class="external-link">brms</a></span><span class="op">)</span></span>
 <span></span>
 <span><span class="co"># Posterior manipulation</span></span>
-<span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://mc-stan.org/posterior/" class="external-link">posterior</a></span><span class="op">)</span></span>
 <span></span>
 <span><span class="co"># Visualization</span></span>
 <span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://ggplot2.tidyverse.org" class="external-link">ggplot2</a></span><span class="op">)</span></span>
@@ -1706,20 +1703,20 @@ zero.</strong></p>
 <div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="co"># Weakly informative (recommended for most applications)</span></span>
 <span><span class="va">prior_weak</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span></span>
-<span>  <span class="fu"><a href="../reference/set_prior.html">set_prior</a></span><span class="op">(</span><span class="st">"cauchy(0, 2)"</span>, class <span class="op">=</span> <span class="st">"sd"</span><span class="op">)</span>,</span>
-<span>  <span class="fu"><a href="../reference/set_prior.html">set_prior</a></span><span class="op">(</span><span class="st">"cauchy(0, 2)"</span>, class <span class="op">=</span> <span class="st">"sigma"</span><span class="op">)</span></span>
+<span>  <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/set_prior.html" class="external-link">set_prior</a></span><span class="op">(</span><span class="st">"cauchy(0, 2)"</span>, class <span class="op">=</span> <span class="st">"sd"</span><span class="op">)</span>,</span>
+<span>  <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/set_prior.html" class="external-link">set_prior</a></span><span class="op">(</span><span class="st">"cauchy(0, 2)"</span>, class <span class="op">=</span> <span class="st">"sigma"</span><span class="op">)</span></span>
 <span><span class="op">)</span></span>
 <span></span>
 <span><span class="co"># Slightly informative (when some variance components expected small)</span></span>
 <span><span class="va">prior_reg</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span></span>
-<span>  <span class="fu"><a href="../reference/set_prior.html">set_prior</a></span><span class="op">(</span><span class="st">"exponential(1)"</span>, class <span class="op">=</span> <span class="st">"sd"</span><span class="op">)</span>,</span>
-<span>  <span class="fu"><a href="../reference/set_prior.html">set_prior</a></span><span class="op">(</span><span class="st">"exponential(1)"</span>, class <span class="op">=</span> <span class="st">"sigma"</span><span class="op">)</span></span>
+<span>  <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/set_prior.html" class="external-link">set_prior</a></span><span class="op">(</span><span class="st">"exponential(1)"</span>, class <span class="op">=</span> <span class="st">"sd"</span><span class="op">)</span>,</span>
+<span>  <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/set_prior.html" class="external-link">set_prior</a></span><span class="op">(</span><span class="st">"exponential(1)"</span>, class <span class="op">=</span> <span class="st">"sigma"</span><span class="op">)</span></span>
 <span><span class="op">)</span></span>
 <span></span>
 <span><span class="co"># Strongly regularizing (for very small samples or complex designs)</span></span>
 <span><span class="va">prior_strong</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span></span>
-<span>  <span class="fu"><a href="../reference/set_prior.html">set_prior</a></span><span class="op">(</span><span class="st">"exponential(2)"</span>, class <span class="op">=</span> <span class="st">"sd"</span><span class="op">)</span>,</span>
-<span>  <span class="fu"><a href="../reference/set_prior.html">set_prior</a></span><span class="op">(</span><span class="st">"exponential(2)"</span>, class <span class="op">=</span> <span class="st">"sigma"</span><span class="op">)</span></span>
+<span>  <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/set_prior.html" class="external-link">set_prior</a></span><span class="op">(</span><span class="st">"exponential(2)"</span>, class <span class="op">=</span> <span class="st">"sd"</span><span class="op">)</span>,</span>
+<span>  <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/set_prior.html" class="external-link">set_prior</a></span><span class="op">(</span><span class="st">"exponential(2)"</span>, class <span class="op">=</span> <span class="st">"sigma"</span><span class="op">)</span></span>
 <span><span class="op">)</span></span></code></pre></div>
 </div>
 <div class="section level4">
@@ -1731,7 +1728,7 @@ uninformative:</p>
 <p>Or more informative if the scale of measurement is known:</p>
 <div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="co"># If scores are expected around 5 on a 1-10 scale</span></span>
-<span><span class="va">prior_mean</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/set_prior.html">set_prior</a></span><span class="op">(</span><span class="st">"normal(5, 2)"</span>, class <span class="op">=</span> <span class="st">"Intercept"</span><span class="op">)</span></span></code></pre></div>
+<span><span class="va">prior_mean</span> <span class="op">&lt;-</span> <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/set_prior.html" class="external-link">set_prior</a></span><span class="op">(</span><span class="st">"normal(5, 2)"</span>, class <span class="op">=</span> <span class="st">"Intercept"</span><span class="op">)</span></span></code></pre></div>
 <p><strong>Why HMC matters specifically for G-theory.</strong> G-theory
 produces <em>derived quantities</em> — G and Phi coefficients — that are
 nonlinear functions (ratios) of the variance components. In frequentist
@@ -1748,7 +1745,7 @@ of the main reasons to use Bayesian estimation when you need defensible
 uncertainty quantification for reliability coefficients.</p>
 <div class="sourceCode" id="cb14"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="co"># If scores are expected around 5 on a 1-10 scale</span></span>
-<span><span class="va">prior_mean</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/set_prior.html">set_prior</a></span><span class="op">(</span><span class="st">"normal(5, 2)"</span>, class <span class="op">=</span> <span class="st">"Intercept"</span><span class="op">)</span></span></code></pre></div>
+<span><span class="va">prior_mean</span> <span class="op">&lt;-</span> <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/set_prior.html" class="external-link">set_prior</a></span><span class="op">(</span><span class="st">"normal(5, 2)"</span>, class <span class="op">=</span> <span class="st">"Intercept"</span><span class="op">)</span></span></code></pre></div>
 </div>
 </div>
 <div class="section level3">
@@ -2649,27 +2646,26 @@ inferences (e.g., “probability that variance &gt; X”).</p>
 <p>View and modify default priors:</p>
 <div class="sourceCode" id="cb31"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="co"># View default priors for a model</span></span>
-<span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://github.com/paul-buerkner/brms" class="external-link">brms</a></span><span class="op">)</span></span>
-<span><span class="fu"><a href="../reference/default_prior.html">default_prior</a></span><span class="op">(</span><span class="va">Score</span> <span class="op">~</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Person</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Task</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Rater</span><span class="op">)</span> <span class="op">+</span></span>
+<span><span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/default_prior.html" class="external-link">default_prior</a></span><span class="op">(</span><span class="va">Score</span> <span class="op">~</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Person</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Task</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Rater</span><span class="op">)</span> <span class="op">+</span></span>
 <span>                <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Person</span><span class="op">:</span><span class="va">Task</span><span class="op">)</span>,</span>
 <span>              data <span class="op">=</span> <span class="va">brennan</span><span class="op">)</span></span>
 <span></span>
 <span><span class="co"># Define custom priors</span></span>
 <span><span class="va">my_prior</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span></span>
 <span>  <span class="co"># Person variance: half-Cauchy with scale 1</span></span>
-<span>  <span class="fu"><a href="../reference/set_prior.html">set_prior</a></span><span class="op">(</span><span class="st">"cauchy(0, 1)"</span>, class <span class="op">=</span> <span class="st">"sd"</span>, group <span class="op">=</span> <span class="st">"Person"</span><span class="op">)</span>,</span>
+<span>  <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/set_prior.html" class="external-link">set_prior</a></span><span class="op">(</span><span class="st">"cauchy(0, 1)"</span>, class <span class="op">=</span> <span class="st">"sd"</span>, group <span class="op">=</span> <span class="st">"Person"</span><span class="op">)</span>,</span>
 <span></span>
 <span>  <span class="co"># Task variance: exponential with rate 1</span></span>
-<span>  <span class="fu"><a href="../reference/set_prior.html">set_prior</a></span><span class="op">(</span><span class="st">"exponential(1)"</span>, class <span class="op">=</span> <span class="st">"sd"</span>, group <span class="op">=</span> <span class="st">"Task"</span><span class="op">)</span>,</span>
+<span>  <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/set_prior.html" class="external-link">set_prior</a></span><span class="op">(</span><span class="st">"exponential(1)"</span>, class <span class="op">=</span> <span class="st">"sd"</span>, group <span class="op">=</span> <span class="st">"Task"</span><span class="op">)</span>,</span>
 <span></span>
 <span>  <span class="co"># Rater variance: exponential with rate 0.5 (more spread)</span></span>
-<span>  <span class="fu"><a href="../reference/set_prior.html">set_prior</a></span><span class="op">(</span><span class="st">"exponential(0.5)"</span>, class <span class="op">=</span> <span class="st">"sd"</span>, group <span class="op">=</span> <span class="st">"Rater"</span><span class="op">)</span>,</span>
+<span>  <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/set_prior.html" class="external-link">set_prior</a></span><span class="op">(</span><span class="st">"exponential(0.5)"</span>, class <span class="op">=</span> <span class="st">"sd"</span>, group <span class="op">=</span> <span class="st">"Rater"</span><span class="op">)</span>,</span>
 <span></span>
 <span>  <span class="co"># Person:Task interaction: exponential with rate 1</span></span>
-<span>  <span class="fu"><a href="../reference/set_prior.html">set_prior</a></span><span class="op">(</span><span class="st">"exponential(1)"</span>, class <span class="op">=</span> <span class="st">"sd"</span>, group <span class="op">=</span> <span class="st">"Person:Task"</span><span class="op">)</span>,</span>
+<span>  <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/set_prior.html" class="external-link">set_prior</a></span><span class="op">(</span><span class="st">"exponential(1)"</span>, class <span class="op">=</span> <span class="st">"sd"</span>, group <span class="op">=</span> <span class="st">"Person:Task"</span><span class="op">)</span>,</span>
 <span></span>
 <span>  <span class="co"># Residual: half-Cauchy with scale 1</span></span>
-<span>  <span class="fu"><a href="../reference/set_prior.html">set_prior</a></span><span class="op">(</span><span class="st">"cauchy(0, 1)"</span>, class <span class="op">=</span> <span class="st">"sigma"</span><span class="op">)</span></span>
+<span>  <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/set_prior.html" class="external-link">set_prior</a></span><span class="op">(</span><span class="st">"cauchy(0, 1)"</span>, class <span class="op">=</span> <span class="st">"sigma"</span><span class="op">)</span></span>
 <span><span class="op">)</span></span>
 <span></span>
 <span><span class="va">g_custom</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/gstudy.html">gstudy</a></span><span class="op">(</span></span>
@@ -2687,7 +2683,7 @@ inferences (e.g., “probability that variance &gt; X”).</p>
 <p>Check sensitivity to prior choice:</p>
 <div class="sourceCode" id="cb32"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="co"># Weakly informative prior</span></span>
-<span><span class="va">prior_weak</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/set_prior.html">set_prior</a></span><span class="op">(</span><span class="st">"cauchy(0, 5)"</span>, class <span class="op">=</span> <span class="st">"sd"</span><span class="op">)</span></span>
+<span><span class="va">prior_weak</span> <span class="op">&lt;-</span> <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/set_prior.html" class="external-link">set_prior</a></span><span class="op">(</span><span class="st">"cauchy(0, 5)"</span>, class <span class="op">=</span> <span class="st">"sd"</span><span class="op">)</span></span>
 <span><span class="va">g_weak</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/gstudy.html">gstudy</a></span><span class="op">(</span></span>
 <span>  <span class="va">Score</span> <span class="op">~</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Person</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Task</span><span class="op">)</span>,</span>
 <span>  data <span class="op">=</span> <span class="va">brennan</span>,</span>
@@ -2697,7 +2693,7 @@ inferences (e.g., “probability that variance &gt; X”).</p>
 <span><span class="op">)</span></span>
 <span></span>
 <span><span class="co"># More informative prior</span></span>
-<span><span class="va">prior_info</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/set_prior.html">set_prior</a></span><span class="op">(</span><span class="st">"exponential(1)"</span>, class <span class="op">=</span> <span class="st">"sd"</span><span class="op">)</span></span>
+<span><span class="va">prior_info</span> <span class="op">&lt;-</span> <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/set_prior.html" class="external-link">set_prior</a></span><span class="op">(</span><span class="st">"exponential(1)"</span>, class <span class="op">=</span> <span class="st">"sd"</span><span class="op">)</span></span>
 <span><span class="va">g_info</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/gstudy.html">gstudy</a></span><span class="op">(</span></span>
 <span>  <span class="va">Score</span> <span class="op">~</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Person</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Task</span><span class="op">)</span>,</span>
 <span>  data <span class="op">=</span> <span class="va">brennan</span>,</span>
@@ -2714,7 +2710,7 @@ actually runs two Bayesian G-studies with different priors on the
 standard deviation parameters and shows how the posteriors respond.</p>
 <div class="sourceCode" id="cb33"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="co"># Fit two models with contrasting priors</span></span>
-<span><span class="va">prior_weak_run</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/set_prior.html">set_prior</a></span><span class="op">(</span><span class="st">"cauchy(0, 5)"</span>, class <span class="op">=</span> <span class="st">"sd"</span><span class="op">)</span></span>
+<span><span class="va">prior_weak_run</span> <span class="op">&lt;-</span> <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/set_prior.html" class="external-link">set_prior</a></span><span class="op">(</span><span class="st">"cauchy(0, 5)"</span>, class <span class="op">=</span> <span class="st">"sd"</span><span class="op">)</span></span>
 <span><span class="va">g_weak_run</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/gstudy.html">gstudy</a></span><span class="op">(</span></span>
 <span>  <span class="va">Score</span> <span class="op">~</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Person</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Task</span><span class="op">)</span>,</span>
 <span>  data <span class="op">=</span> <span class="va">brennan</span>,</span>
@@ -2736,7 +2732,7 @@ standard deviation parameters and shows how the posteriors respond.</p>
 <span><span class="co">#&gt; 1 error generated.</span></span>
 <span><span class="co">#&gt; make: *** [foo.o] Error 1</span></span>
 <span></span>
-<span><span class="va">prior_info_run</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/set_prior.html">set_prior</a></span><span class="op">(</span><span class="st">"exponential(1)"</span>, class <span class="op">=</span> <span class="st">"sd"</span><span class="op">)</span></span>
+<span><span class="va">prior_info_run</span> <span class="op">&lt;-</span> <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/set_prior.html" class="external-link">set_prior</a></span><span class="op">(</span><span class="st">"exponential(1)"</span>, class <span class="op">=</span> <span class="st">"sd"</span><span class="op">)</span></span>
 <span><span class="va">g_info_run</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/gstudy.html">gstudy</a></span><span class="op">(</span></span>
 <span>  <span class="va">Score</span> <span class="op">~</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Person</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Task</span><span class="op">)</span>,</span>
 <span>  data <span class="op">=</span> <span class="va">brennan</span>,</span>
@@ -2774,21 +2770,14 @@ standard deviation parameters and shows how the posteriors respond.</p>
 <span><span class="co">#&gt; <span style="color: #BCBCBC;">4</span> exponential(1) Person    0.692 0.065 2.284 </span></span>
 <span><span class="co">#&gt; <span style="color: #BCBCBC;">5</span> exponential(1) Task      0.973 0.067 4.245 </span></span>
 <span><span class="co">#&gt; <span style="color: #BCBCBC;">6</span> exponential(1) Residual  3.424 2.622 4.481 </span></span>
-<span><span class="co">#&gt; pling)</span></span>
-<span><span class="co">#&gt; Chain 1: Iteration:  501 / 2000 [ 25%]  (Sampling)</span></span>
-<span><span class="co">#&gt; Chain 2: Iteration: 1500 / 2000 [ 75%]  (Sampling)</span></span>
-<span><span class="co">#&gt; Chain 1: Iteration: 1500 / 2000 [ 75%]  (Sampling)</span></span>
-<span><span class="co">#&gt; Chain 2: Iteration: 2000 / 2000 [100%]  (Sampling)</span></span>
-<span><span class="co">#&gt; Chain 2: </span></span>
-<span><span class="co">#&gt; Chain 2:  Elapsed Time: 0.088 seconds (Warm-up)</span></span>
-<span><span class="co">#&gt; Chain 2:                0.144 seconds (Sampling)</span></span>
-<span><span class="co">#&gt; Chain 2:                0.232 seconds (Total)</span></span>
+<span><span class="co">#&gt; Chain 2:                0.141 seconds (Sampling)</span></span>
+<span><span class="co">#&gt; Chain 2:                0.225 seconds (Total)</span></span>
 <span><span class="co">#&gt; Chain 2: </span></span>
 <span><span class="co">#&gt; Chain 1: Iteration: 2000 / 2000 [100%]  (Sampling)</span></span>
 <span><span class="co">#&gt; Chain 1: </span></span>
-<span><span class="co">#&gt; Chain 1:  Elapsed Time: 0.092 seconds (Warm-up)</span></span>
-<span><span class="co">#&gt; Chain 1:                0.171 seconds (Sampling)</span></span>
-<span><span class="co">#&gt; Chain 1:                0.263 seconds (Total)</span></span>
+<span><span class="co">#&gt; Chain 1:  Elapsed Time: 0.088 seconds (Warm-up)</span></span>
+<span><span class="co">#&gt; Chain 1:                0.169 seconds (Sampling)</span></span>
+<span><span class="co">#&gt; Chain 1:                0.257 seconds (Total)</span></span>
 <span><span class="co">#&gt; Chain 1:</span></span></code></pre></div>
 <p><strong>Reading the comparison.</strong> The Person variance is the
 dominant signal, and both priors give nearly identical posteriors for it
@@ -2807,7 +2796,6 @@ because those are where prior choice matters most.</strong></p>
 </h4>
 <div class="sourceCode" id="cb34"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="co"># Extract and check diagnostics</span></span>
-<span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://mc-stan.org/posterior/" class="external-link">posterior</a></span><span class="op">)</span></span>
 <span></span>
 <span><span class="co"># View Rhat values (should be near 1.0)</span></span>
 <span><span class="va">g_bayes</span><span class="op">$</span><span class="va">variance_components</span> <span class="op"><a href="https://magrittr.tidyverse.org/reference/pipe.html" class="external-link">%&gt;%</a></span></span>
@@ -2834,8 +2822,7 @@ inference, predictive checks, and visualization.</p>
 <h4 id="extracting-posterior-draws">Extracting Posterior Draws<a class="anchor" aria-label="anchor" href="#extracting-posterior-draws"></a>
 </h4>
 <div class="sourceCode" id="cb35"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://mc-stan.org/posterior/" class="external-link">posterior</a></span><span class="op">)</span></span>
-<span></span>
+<code class="sourceCode R"><span></span>
 <span><span class="co"># Extract draws matrix</span></span>
 <span><span class="va">draws</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://mc-stan.org/posterior/reference/draws_matrix.html" class="external-link">as_draws_matrix</a></span><span class="op">(</span><span class="va">g_bayes</span><span class="op">$</span><span class="va">model</span><span class="op">)</span></span>
 <span></span>
@@ -2859,9 +2846,9 @@ inference, predictive checks, and visualization.</p>
 <code class="sourceCode R"><span><span class="co"># Different credible interval levels</span></span>
 <span><span class="va">g_bayes</span><span class="op">$</span><span class="va">variance_components</span> <span class="op"><a href="https://magrittr.tidyverse.org/reference/pipe.html" class="external-link">%&gt;%</a></span></span>
 <span>  <span class="fu">dplyr</span><span class="fu">::</span><span class="fu"><a href="https://dplyr.tidyverse.org/reference/mutate.html" class="external-link">mutate</a></span><span class="op">(</span></span>
-<span>    q50 <span class="op">=</span> <span class="fu">posterior</span><span class="fu">::</span><span class="fu"><a href="https://mc-stan.org/posterior/reference/quantile2.html" class="external-link">quantile2</a></span><span class="op">(</span><span class="va">draws</span><span class="op">[</span>, <span class="st">"sd_Person__Intercept"</span><span class="op">]</span>, probs <span class="op">=</span> <span class="fl">0.5</span><span class="op">)</span>,</span>
-<span>    q90_lower <span class="op">=</span> <span class="fu">posterior</span><span class="fu">::</span><span class="fu"><a href="https://mc-stan.org/posterior/reference/quantile2.html" class="external-link">quantile2</a></span><span class="op">(</span><span class="va">draws</span><span class="op">[</span>, <span class="st">"sd_Person__Intercept"</span><span class="op">]</span>, probs <span class="op">=</span> <span class="fl">0.05</span><span class="op">)</span>,</span>
-<span>    q90_upper <span class="op">=</span> <span class="fu">posterior</span><span class="fu">::</span><span class="fu"><a href="https://mc-stan.org/posterior/reference/quantile2.html" class="external-link">quantile2</a></span><span class="op">(</span><span class="va">draws</span><span class="op">[</span>, <span class="st">"sd_Person__Intercept"</span><span class="op">]</span>, probs <span class="op">=</span> <span class="fl">0.95</span><span class="op">)</span></span>
+<span>    q50 <span class="op">=</span> <span class="fu"><a href="https://mc-stan.org/posterior/reference/quantile2.html" class="external-link">quantile2</a></span><span class="op">(</span><span class="va">draws</span><span class="op">[</span>, <span class="st">"sd_Person__Intercept"</span><span class="op">]</span>, probs <span class="op">=</span> <span class="fl">0.5</span><span class="op">)</span>,</span>
+<span>    q90_lower <span class="op">=</span> <span class="fu"><a href="https://mc-stan.org/posterior/reference/quantile2.html" class="external-link">quantile2</a></span><span class="op">(</span><span class="va">draws</span><span class="op">[</span>, <span class="st">"sd_Person__Intercept"</span><span class="op">]</span>, probs <span class="op">=</span> <span class="fl">0.05</span><span class="op">)</span>,</span>
+<span>    q90_upper <span class="op">=</span> <span class="fu"><a href="https://mc-stan.org/posterior/reference/quantile2.html" class="external-link">quantile2</a></span><span class="op">(</span><span class="va">draws</span><span class="op">[</span>, <span class="st">"sd_Person__Intercept"</span><span class="op">]</span>, probs <span class="op">=</span> <span class="fl">0.95</span><span class="op">)</span></span>
 <span>  <span class="op">)</span></span></code></pre></div>
 </div>
 <div class="section level4">
@@ -3372,19 +3359,19 @@ Phi coefficient</li>
 <h3 id="multivariate-g-study">Multivariate G-Study<a class="anchor" aria-label="anchor" href="#multivariate-g-study"></a>
 </h3>
 <blockquote>
-<p><strong>Data note.</strong> <code><a href="../reference/mvbind.html">mvbind()</a></code> requires
+<p><strong>Data note.</strong> <code><a href="https://paulbuerkner.com/brms/reference/mvbind.html" class="external-link">brms::mvbind()</a></code> requires
 wide-format data with one row per (Person, Rater) cell and one column
 per task/dimension. The <code>brennan</code> dataset is
 Rater-nested-in-Task, so its wide pivot has missing values for every
-row. To illustrate <code><a href="../reference/mvbind.html">mvbind()</a></code> properly, the examples below
-use a small synthetic <strong>fully crossed</strong> Person
+row. To illustrate <code><a href="https://paulbuerkner.com/brms/reference/mvbind.html" class="external-link">brms::mvbind()</a></code> properly, the examples
+below use a small synthetic <strong>fully crossed</strong> Person
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>×</mi><annotation encoding="application/x-tex">\times</annotation></semantics></math>
 Task
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>×</mi><annotation encoding="application/x-tex">\times</annotation></semantics></math>
 Rater design in which every rater rates every person on every task.</p>
 </blockquote>
 <p>For multiple outcome variables, use the <strong>brms</strong>
-estimator with <code><a href="../reference/mvbind.html">mvbind()</a></code>:</p>
+estimator with <code><a href="https://paulbuerkner.com/brms/reference/mvbind.html" class="external-link">brms::mvbind()</a></code>:</p>
 <div class="sourceCode" id="cb52"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="co"># Synthetic fully crossed design: 6 persons x 3 tasks x 4 raters</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/Random.html" class="external-link">set.seed</a></span><span class="op">(</span><span class="fl">42</span><span class="op">)</span></span>
@@ -3425,7 +3412,7 @@ estimator with <code><a href="../reference/mvbind.html">mvbind()</a></code>:</p>
 <span></span>
 <span><span class="co"># Multivariate G-study</span></span>
 <span><span class="va">g_mv</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/gstudy.html">gstudy</a></span><span class="op">(</span></span>
-<span>  <span class="fu"><a href="../reference/mvbind.html">mvbind</a></span><span class="op">(</span><span class="va">Task1</span>, <span class="va">Task2</span>, <span class="va">Task3</span><span class="op">)</span> <span class="op">~</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Person</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Rater</span><span class="op">)</span>,</span>
+<span>  <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/mvbind.html" class="external-link">mvbind</a></span><span class="op">(</span><span class="va">Task1</span>, <span class="va">Task2</span>, <span class="va">Task3</span><span class="op">)</span> <span class="op">~</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Person</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Rater</span><span class="op">)</span>,</span>
 <span>  data <span class="op">=</span> <span class="va">crossed_wide</span>,</span>
 <span>  estimator <span class="op">=</span> <span class="st">"brms"</span>,</span>
 <span>  iter <span class="op">=</span> <span class="fl">2000</span>, cores <span class="op">=</span> <span class="fl">4</span>, refresh <span class="op">=</span> <span class="fl">1000</span></span>
@@ -3553,7 +3540,7 @@ dimension):</p>
 <div class="sourceCode" id="cb55"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="co"># Multivariate G-study on the fully crossed synthetic data</span></span>
 <span><span class="va">g_mv</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/gstudy.html">gstudy</a></span><span class="op">(</span></span>
-<span>  <span class="fu"><a href="../reference/mvbind.html">mvbind</a></span><span class="op">(</span><span class="va">Task1</span>, <span class="va">Task2</span>, <span class="va">Task3</span><span class="op">)</span> <span class="op">~</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Person</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Rater</span><span class="op">)</span>,</span>
+<span>  <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/mvbind.html" class="external-link">mvbind</a></span><span class="op">(</span><span class="va">Task1</span>, <span class="va">Task2</span>, <span class="va">Task3</span><span class="op">)</span> <span class="op">~</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Person</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Rater</span><span class="op">)</span>,</span>
 <span>  data <span class="op">=</span> <span class="va">crossed_wide</span>,</span>
 <span>  estimator <span class="op">=</span> <span class="st">"brms"</span>,</span>
 <span>  iter <span class="op">=</span> <span class="fl">2000</span>, cores <span class="op">=</span> <span class="fl">4</span>, refresh <span class="op">=</span> <span class="fl">1000</span></span>
@@ -3640,12 +3627,12 @@ uncorrelated, the composite is simply the weighted sum of
 variances</p></li>
 <li><p><strong>Sample size requirements</strong>: For unbalanced designs
 (different sample sizes per dimension), you have two options. With the
-<code>mom</code> estimator, pass <code>unbalanced = TRUE</code> to
+<code>aov</code> estimator, pass <code>unbalanced = TRUE</code> to
 <code><a href="../reference/gstudy.html">gstudy()</a></code> and supply a per-dimension <code>n</code> tibble
 to <code><a href="../reference/dstudy.html">dstudy()</a></code> — facet <code>g</code> and <code>phi</code>
 coefficients are then computed per-dimension with the correct divisor.
 With the <code>brms</code> estimator, reshape to long format and use
-<code><a href="../reference/bf.html">bf()</a></code> syntax; this also handles nesting and
+<code><a href="https://paulbuerkner.com/brms/reference/brmsformula.html" class="external-link">brms::bf()</a></code> syntax; this also handles nesting and
 dimension-specific residual variances</p></li>
 <li><p><strong>Posterior estimation</strong>: For Bayesian models,
 composite coefficients are computed for each posterior draw, properly
@@ -3701,7 +3688,7 @@ task:</p>
 <span></span>
 <span><span class="co"># Multivariate G-study</span></span>
 <span><span class="va">g_mv_wide</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/gstudy.html">gstudy</a></span><span class="op">(</span></span>
-<span>  <span class="fu"><a href="../reference/mvbind.html">mvbind</a></span><span class="op">(</span><span class="va">Task1</span>, <span class="va">Task2</span>, <span class="va">Task3</span><span class="op">)</span> <span class="op">~</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Person</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Rater</span><span class="op">)</span>,</span>
+<span>  <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/mvbind.html" class="external-link">mvbind</a></span><span class="op">(</span><span class="va">Task1</span>, <span class="va">Task2</span>, <span class="va">Task3</span><span class="op">)</span> <span class="op">~</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Person</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Rater</span><span class="op">)</span>,</span>
 <span>  data <span class="op">=</span> <span class="va">crossed_wide</span>,</span>
 <span>  estimator <span class="op">=</span> <span class="st">"brms"</span>,</span>
 <span>  iter <span class="op">=</span> <span class="fl">2000</span>, cores <span class="op">=</span> <span class="fl">4</span>, refresh <span class="op">=</span> <span class="fl">1000</span></span>
@@ -3720,7 +3707,7 @@ identified by a grouping variable:</p>
 <span></span>
 <span><span class="co"># Multivariate G-study with long format</span></span>
 <span><span class="va">g_mv_long</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/gstudy.html">gstudy</a></span><span class="op">(</span></span>
-<span>  <span class="fu"><a href="../reference/bf.html">bf</a></span><span class="op">(</span><span class="va">Score</span> <span class="op">~</span> <span class="fl">0</span> <span class="op">+</span> <span class="va">Subtest</span> <span class="op">+</span></span>
+<span>  <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/brmsformula.html" class="external-link">bf</a></span><span class="op">(</span><span class="va">Score</span> <span class="op">~</span> <span class="fl">0</span> <span class="op">+</span> <span class="va">Subtest</span> <span class="op">+</span></span>
 <span>         <span class="op">(</span><span class="fl">0</span> <span class="op">+</span> <span class="va">Subtest</span> <span class="op">|</span> <span class="va">r</span> <span class="op">|</span> <span class="va">Person</span><span class="op">)</span> <span class="op">+</span></span>
 <span>         <span class="op">(</span><span class="fl">0</span> <span class="op">+</span> <span class="va">Subtest</span> <span class="op">||</span> <span class="va">ItemId</span><span class="op">)</span><span class="op">)</span>,</span>
 <span>  <span class="va">sigma</span> <span class="op">~</span> <span class="fl">0</span> <span class="op">+</span> <span class="va">Subtest</span>,</span>
@@ -3830,12 +3817,12 @@ Multivariate G-Study section:</p>
 <span></span>
 <span><span class="co"># Long format on a multivariate variable: each row is a (person, task) score</span></span>
 <span><span class="co"># and the multivariate response is built from the columns of crossed_data.</span></span>
-<span><span class="co"># (The brms bf() syntax is more complex; see Multivariate G-Study section</span></span>
+<span><span class="co"># (The brms brms::bf() syntax is more complex; see Multivariate G-Study section</span></span>
 <span><span class="co"># for the full multivariate model.)</span></span>
 <span></span>
 <span><span class="co"># Wide-format G-study (default for multivariate)</span></span>
 <span><span class="va">g_wide_run</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/gstudy.html">gstudy</a></span><span class="op">(</span></span>
-<span>  <span class="fu"><a href="../reference/mvbind.html">mvbind</a></span><span class="op">(</span><span class="va">Task1</span>, <span class="va">Task2</span>, <span class="va">Task3</span><span class="op">)</span> <span class="op">~</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Person</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Rater</span><span class="op">)</span>,</span>
+<span>  <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/mvbind.html" class="external-link">mvbind</a></span><span class="op">(</span><span class="va">Task1</span>, <span class="va">Task2</span>, <span class="va">Task3</span><span class="op">)</span> <span class="op">~</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Person</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Rater</span><span class="op">)</span>,</span>
 <span>  data <span class="op">=</span> <span class="va">crossed_wide</span>,</span>
 <span>  estimator <span class="op">=</span> <span class="st">"brms"</span>,</span>
 <span>  chains <span class="op">=</span> <span class="fl">2</span>, iter <span class="op">=</span> <span class="fl">2000</span>, warmup <span class="op">=</span> <span class="fl">500</span>, seed <span class="op">=</span> <span class="fl">123</span>, cores <span class="op">=</span> <span class="fl">4</span>, refresh <span class="op">=</span> <span class="fl">1000</span></span>
@@ -3849,9 +3836,9 @@ syntax, faster to fit, and gives you residual correlations between
 dimensions for free. When the data are <em>unbalanced</em> — for
 example, some persons have Task1 and Task2 but not Task3, or items are
 nested within subtests with different numbers of items per subtest —
-wide format is not viable, because <code><a href="../reference/mvbind.html">mvbind()</a></code> requires
+wide format is not viable, because <code><a href="https://paulbuerkner.com/brms/reference/mvbind.html" class="external-link">brms::mvbind()</a></code> requires
 complete cases. You have two paths forward: (1) <strong>stay in wide
-format with the <code>mom</code> estimator</strong> by passing
+format with the <code>aov</code> estimator</strong> by passing
 <code>unbalanced = TRUE</code> to <code><a href="../reference/gstudy.html">gstudy()</a></code>. Mom uses
 Henderson’s Method III, so pairwise complete cases are used for the
 correlation matrix; the per-dimension totals are preserved and surfaced
@@ -3861,10 +3848,10 @@ in <code>gstudy_obj$n_per_dim</code>. You can then pass a per-dimension
 <code>g</code> and <code>phi</code> coefficients are computed
 per-dimension with the correct divisor. (2) <strong>reshape to long
 format with the <code>brms</code> estimator</strong> and use
-<code><a href="../reference/bf.html">bf()</a></code> syntax. This also handles nesting and lets you model
-dimension-specific residual variances
+<code><a href="https://paulbuerkner.com/brms/reference/brmsformula.html" class="external-link">brms::bf()</a></code> syntax. This also handles nesting and lets you
+model dimension-specific residual variances
 (<code>sigma ~ 0 + Subtest</code>). Use <strong>wide format with
-<code>mom</code> + <code>unbalanced = TRUE</code></strong> when you want
+<code>aov</code> + <code>unbalanced = TRUE</code></strong> when you want
 the simplest code path and accept Henderson-style estimation; use
 <strong>long format with <code>brms</code></strong> when you need full
 Bayesian inference under missingness or non-Gaussian residuals.</p>
@@ -4078,7 +4065,7 @@ estimation noise.</p>
 <span><span class="op">}</span><span class="op">)</span><span class="op">)</span></span>
 <span></span>
 <span><span class="co"># Fit and run prmse</span></span>
-<span><span class="va">g</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/gstudy.html">gstudy</a></span><span class="op">(</span><span class="fu"><a href="../reference/mvbind.html">mvbind</a></span><span class="op">(</span><span class="va">A</span>, <span class="va">B</span>, <span class="va">C</span><span class="op">)</span> <span class="op">~</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">person</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">item</span><span class="op">)</span>, data <span class="op">=</span> <span class="va">data</span>, estimator <span class="op">=</span> <span class="st">"aov"</span><span class="op">)</span></span>
+<span><span class="va">g</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/gstudy.html">gstudy</a></span><span class="op">(</span><span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/mvbind.html" class="external-link">mvbind</a></span><span class="op">(</span><span class="va">A</span>, <span class="va">B</span>, <span class="va">C</span><span class="op">)</span> <span class="op">~</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">person</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">item</span><span class="op">)</span>, data <span class="op">=</span> <span class="va">data</span>, estimator <span class="op">=</span> <span class="st">"aov"</span><span class="op">)</span></span>
 <span><span class="va">d</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/dstudy.html">dstudy</a></span><span class="op">(</span><span class="va">g</span>, n <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>item <span class="op">=</span> <span class="fl">10</span><span class="op">)</span>, weights <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>A <span class="op">=</span> <span class="fl">1</span>, B <span class="op">=</span> <span class="fl">1</span>, C <span class="op">=</span> <span class="fl">1</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="va">result</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/warning.html" class="external-link">suppressWarnings</a></span><span class="op">(</span><span class="fu"><a href="../reference/prmse.html">prmse</a></span><span class="op">(</span><span class="va">d</span><span class="op">)</span><span class="op">)</span></span>
 <span></span>
@@ -4140,12 +4127,11 @@ following example uses the rajaratnam dataset, which has three
 subtests:</p>
 <div class="sourceCode" id="cb65"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va">facet</span><span class="op">)</span></span>
-<span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://github.com/paul-buerkner/brms" class="external-link">brms</a></span><span class="op">)</span></span>
 <span></span>
 <span><span class="co"># Multivariate G-study with items nested within subtests</span></span>
 <span><span class="co"># Note: This uses long-format specification with the ItemId column</span></span>
 <span><span class="va">g_mv</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/gstudy.html">gstudy</a></span><span class="op">(</span></span>
-<span>  <span class="fu"><a href="../reference/bf.html">bf</a></span><span class="op">(</span><span class="va">Score</span> <span class="op">~</span> <span class="fl">0</span> <span class="op">+</span> <span class="va">Subtest</span> <span class="op">+</span> <span class="op">(</span><span class="fl">0</span> <span class="op">+</span> <span class="va">Subtest</span> <span class="op">|</span> <span class="va">r</span> <span class="op">|</span> <span class="va">Person</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span><span class="fl">0</span> <span class="op">+</span> <span class="va">Subtest</span> <span class="op">||</span> <span class="va">ItemId</span><span class="op">)</span>,</span>
+<span>  <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/brmsformula.html" class="external-link">bf</a></span><span class="op">(</span><span class="va">Score</span> <span class="op">~</span> <span class="fl">0</span> <span class="op">+</span> <span class="va">Subtest</span> <span class="op">+</span> <span class="op">(</span><span class="fl">0</span> <span class="op">+</span> <span class="va">Subtest</span> <span class="op">|</span> <span class="va">r</span> <span class="op">|</span> <span class="va">Person</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span><span class="fl">0</span> <span class="op">+</span> <span class="va">Subtest</span> <span class="op">||</span> <span class="va">ItemId</span><span class="op">)</span>,</span>
 <span>     <span class="va">sigma</span> <span class="op">~</span> <span class="fl">0</span> <span class="op">+</span> <span class="va">Subtest</span><span class="op">)</span>,</span>
 <span>  data <span class="op">=</span> <span class="va">rajaratnam</span>,</span>
 <span>  estimator <span class="op">=</span> <span class="st">"brms"</span>,</span>
@@ -4310,10 +4296,9 @@ to compute observed covariances</li>
 use long-format models:</p>
 <div class="sourceCode" id="cb71"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="co"># Long-format specification</span></span>
-<span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://github.com/paul-buerkner/brms" class="external-link">brms</a></span><span class="op">)</span></span>
 <span></span>
 <span><span class="va">g_long</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/gstudy.html">gstudy</a></span><span class="op">(</span></span>
-<span>  <span class="fu"><a href="../reference/bf.html">bf</a></span><span class="op">(</span><span class="va">Score</span> <span class="op">~</span> <span class="fl">0</span> <span class="op">+</span> <span class="va">Subtest</span> <span class="op">+</span> <span class="op">(</span><span class="fl">0</span> <span class="op">+</span> <span class="va">Subtest</span> <span class="op">|</span> <span class="va">r</span> <span class="op">|</span> <span class="va">Person</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span><span class="fl">0</span> <span class="op">+</span> <span class="va">Subtest</span> <span class="op">||</span> <span class="va">ItemId</span><span class="op">)</span>,</span>
+<span>  <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/brmsformula.html" class="external-link">bf</a></span><span class="op">(</span><span class="va">Score</span> <span class="op">~</span> <span class="fl">0</span> <span class="op">+</span> <span class="va">Subtest</span> <span class="op">+</span> <span class="op">(</span><span class="fl">0</span> <span class="op">+</span> <span class="va">Subtest</span> <span class="op">|</span> <span class="va">r</span> <span class="op">|</span> <span class="va">Person</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span><span class="fl">0</span> <span class="op">+</span> <span class="va">Subtest</span> <span class="op">||</span> <span class="va">ItemId</span><span class="op">)</span>,</span>
 <span>     <span class="va">sigma</span> <span class="op">~</span> <span class="fl">0</span> <span class="op">+</span> <span class="va">Subtest</span><span class="op">)</span>,</span>
 <span>  data <span class="op">=</span> <span class="va">rajaratnam</span>,</span>
 <span>  estimator <span class="op">=</span> <span class="st">"brms"</span>,</span>
@@ -4598,7 +4583,7 @@ size, so the most extreme levels are at the top and bottom.</p>
 <span><span class="fu"><a href="https://rdrr.io/r/base/colnames.html" class="external-link">colnames</a></span><span class="op">(</span><span class="va">draws</span><span class="op">)</span></span>
 <span></span>
 <span><span class="co"># Compute custom summaries</span></span>
-<span><span class="fu">posterior</span><span class="fu">::</span><span class="fu"><a href="https://mc-stan.org/posterior/reference/draws_summary.html" class="external-link">summarise_draws</a></span><span class="op">(</span><span class="va">draws</span><span class="op">)</span></span></code></pre></div>
+<span><span class="fu"><a href="https://mc-stan.org/posterior/reference/draws_summary.html" class="external-link">summarise_draws</a></span><span class="op">(</span><span class="va">draws</span><span class="op">)</span></span></code></pre></div>
 </div>
 </div>
 <div class="section level3">
@@ -4675,15 +4660,15 @@ design going forward.</p>
 and <code>warmup</code> (try 2000+); (b) check for model
 misspecification — a missing interaction, a wrongly crossed/nested term,
 or an unusual data pattern; (c) consider manually specifying the
-<code><a href="../reference/bf.html">bf()</a></code> formula with <code>bf(y ~ ..., sigma ~ ...)</code> to
-control parameterization. If Bulk_ESS &lt; 400: try the same fixes, plus
-<code>thin = 2</code> to reduce autocorrelation in the chains. If only
-one component has poor diagnostics (a common pattern when the component
-is small or near zero), the variance estimate may still be approximately
-correct, but the credible interval is unreliable; in that case, re-run
-with stronger priors that keep the component away from the boundary
-(e.g., <code>exponential(1)</code> instead of the default
-Student-t).</p>
+<code><a href="https://paulbuerkner.com/brms/reference/brmsformula.html" class="external-link">brms::bf()</a></code> formula with
+<code>brms::bf(y ~ ..., sigma ~ ...)</code> to control parameterization.
+If Bulk_ESS &lt; 400: try the same fixes, plus <code>thin = 2</code> to
+reduce autocorrelation in the chains. If only one component has poor
+diagnostics (a common pattern when the component is small or near zero),
+the variance estimate may still be approximately correct, but the
+credible interval is unreliable; in that case, re-run with stronger
+priors that keep the component away from the boundary (e.g.,
+<code>exponential(1)</code> instead of the default Student-t).</p>
 </div>
 </div>
 <div class="section level3">
@@ -5191,7 +5176,7 @@ Measurement</em>, 54(1), 3-10.</li>
 <div class="sourceCode" id="cb98"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="co"># Student-t likelihood for robustness</span></span>
 <span><span class="va">g_robust</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/gstudy.html">gstudy</a></span><span class="op">(</span></span>
-<span>  <span class="fu"><a href="../reference/bf.html">bf</a></span><span class="op">(</span><span class="va">Score</span> <span class="op">~</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Person</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Task</span><span class="op">)</span>,</span>
+<span>  <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/brmsformula.html" class="external-link">bf</a></span><span class="op">(</span><span class="va">Score</span> <span class="op">~</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Person</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Task</span><span class="op">)</span>,</span>
 <span>     family <span class="op">=</span> <span class="fu"><a href="https://paulbuerkner.com/brms/reference/brmsfamily.html" class="external-link">student</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span>,</span>
 <span>  data <span class="op">=</span> <span class="va">brennan</span>,</span>
 <span>  estimator <span class="op">=</span> <span class="st">"brms"</span>,</span>
@@ -5593,17 +5578,16 @@ priors.</p></li>
 parameter.</p></li>
 </ol>
 <div class="sourceCode" id="cb102"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://github.com/paul-buerkner/brms" class="external-link">brms</a></span><span class="op">)</span></span>
-<span></span>
+<code class="sourceCode R"><span></span>
 <span><span class="co"># a) Custom prior encoding prior information</span></span>
 <span><span class="co"># "Moderate" variance with SD around 1.0 suggests half-Cauchy(0, 1)</span></span>
 <span><span class="co"># or exponential(1) for the SD</span></span>
 <span><span class="va">custom_prior</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span></span>
-<span>  <span class="fu"><a href="../reference/set_prior.html">set_prior</a></span><span class="op">(</span><span class="st">"cauchy(0, 1)"</span>, class <span class="op">=</span> <span class="st">"sd"</span>, group <span class="op">=</span> <span class="st">"Person"</span><span class="op">)</span>,</span>
-<span>  <span class="fu"><a href="../reference/set_prior.html">set_prior</a></span><span class="op">(</span><span class="st">"cauchy(0, 2)"</span>, class <span class="op">=</span> <span class="st">"sd"</span>, group <span class="op">=</span> <span class="st">"Task"</span><span class="op">)</span>,</span>
-<span>  <span class="fu"><a href="../reference/set_prior.html">set_prior</a></span><span class="op">(</span><span class="st">"cauchy(0, 2)"</span>, class <span class="op">=</span> <span class="st">"sd"</span>, group <span class="op">=</span> <span class="st">"Rater"</span><span class="op">)</span>,</span>
-<span>  <span class="fu"><a href="../reference/set_prior.html">set_prior</a></span><span class="op">(</span><span class="st">"cauchy(0, 2)"</span>, class <span class="op">=</span> <span class="st">"sd"</span>, group <span class="op">=</span> <span class="st">"Person:Task"</span><span class="op">)</span>,</span>
-<span>  <span class="fu"><a href="../reference/set_prior.html">set_prior</a></span><span class="op">(</span><span class="st">"cauchy(0, 2)"</span>, class <span class="op">=</span> <span class="st">"sigma"</span><span class="op">)</span></span>
+<span>  <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/set_prior.html" class="external-link">set_prior</a></span><span class="op">(</span><span class="st">"cauchy(0, 1)"</span>, class <span class="op">=</span> <span class="st">"sd"</span>, group <span class="op">=</span> <span class="st">"Person"</span><span class="op">)</span>,</span>
+<span>  <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/set_prior.html" class="external-link">set_prior</a></span><span class="op">(</span><span class="st">"cauchy(0, 2)"</span>, class <span class="op">=</span> <span class="st">"sd"</span>, group <span class="op">=</span> <span class="st">"Task"</span><span class="op">)</span>,</span>
+<span>  <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/set_prior.html" class="external-link">set_prior</a></span><span class="op">(</span><span class="st">"cauchy(0, 2)"</span>, class <span class="op">=</span> <span class="st">"sd"</span>, group <span class="op">=</span> <span class="st">"Rater"</span><span class="op">)</span>,</span>
+<span>  <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/set_prior.html" class="external-link">set_prior</a></span><span class="op">(</span><span class="st">"cauchy(0, 2)"</span>, class <span class="op">=</span> <span class="st">"sd"</span>, group <span class="op">=</span> <span class="st">"Person:Task"</span><span class="op">)</span>,</span>
+<span>  <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/set_prior.html" class="external-link">set_prior</a></span><span class="op">(</span><span class="st">"cauchy(0, 2)"</span>, class <span class="op">=</span> <span class="st">"sigma"</span><span class="op">)</span></span>
 <span><span class="op">)</span></span>
 <span></span>
 <span><span class="co"># b) Fit with custom priors</span></span>
@@ -5623,7 +5607,7 @@ parameter.</p></li>
 <span><span class="co"># c) Sensitivity analysis</span></span>
 <span><span class="va">scales</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">0.5</span>, <span class="fl">1</span>, <span class="fl">2</span>, <span class="fl">5</span><span class="op">)</span></span>
 <span><span class="va">results</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">lapply</a></span><span class="op">(</span><span class="va">scales</span>, <span class="kw">function</span><span class="op">(</span><span class="va">s</span><span class="op">)</span> <span class="op">{</span></span>
-<span>  <span class="va">prior_s</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/set_prior.html">set_prior</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/paste.html" class="external-link">paste0</a></span><span class="op">(</span><span class="st">"cauchy(0, "</span>, <span class="va">s</span>, <span class="st">")"</span><span class="op">)</span>, class <span class="op">=</span> <span class="st">"sd"</span><span class="op">)</span></span>
+<span>  <span class="va">prior_s</span> <span class="op">&lt;-</span> <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/set_prior.html" class="external-link">set_prior</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/paste.html" class="external-link">paste0</a></span><span class="op">(</span><span class="st">"cauchy(0, "</span>, <span class="va">s</span>, <span class="st">")"</span><span class="op">)</span>, class <span class="op">=</span> <span class="st">"sd"</span><span class="op">)</span></span>
 <span>  <span class="va">g_s</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/gstudy.html">gstudy</a></span><span class="op">(</span></span>
 <span>    <span class="va">Score</span> <span class="op">~</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Person</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Task</span><span class="op">)</span>,</span>
 <span>    data <span class="op">=</span> <span class="va">brennan</span>,</span>
@@ -5691,7 +5675,7 @@ results.</p></li>
 <span></span>
 <span><span class="co"># a) Multivariate G-study</span></span>
 <span><span class="va">g_mv_ex4</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/gstudy.html">gstudy</a></span><span class="op">(</span></span>
-<span>  <span class="fu"><a href="../reference/bf.html">bf</a></span><span class="op">(</span><span class="va">Score</span> <span class="op">~</span> <span class="fl">0</span> <span class="op">+</span> <span class="va">Subtest</span> <span class="op">+</span></span>
+<span>  <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/brmsformula.html" class="external-link">bf</a></span><span class="op">(</span><span class="va">Score</span> <span class="op">~</span> <span class="fl">0</span> <span class="op">+</span> <span class="va">Subtest</span> <span class="op">+</span></span>
 <span>         <span class="op">(</span><span class="fl">0</span> <span class="op">+</span> <span class="va">Subtest</span> <span class="op">|</span> <span class="va">r</span> <span class="op">|</span> <span class="va">Person</span><span class="op">)</span> <span class="op">+</span></span>
 <span>         <span class="op">(</span><span class="fl">0</span> <span class="op">+</span> <span class="va">Subtest</span> <span class="op">||</span> <span class="va">ItemId</span><span class="op">)</span><span class="op">)</span>,</span>
 <span>  <span class="va">sigma</span> <span class="op">~</span> <span class="fl">0</span> <span class="op">+</span> <span class="va">Subtest</span>,</span>
@@ -5729,9 +5713,9 @@ models.</p></li>
 </ol>
 <div class="sourceCode" id="cb105"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="co"># a) Three prior specifications</span></span>
-<span><span class="va">prior_weak</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/set_prior.html">set_prior</a></span><span class="op">(</span><span class="st">"cauchy(0, 5)"</span>, class <span class="op">=</span> <span class="st">"sd"</span><span class="op">)</span></span>
-<span><span class="va">prior_mod</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/set_prior.html">set_prior</a></span><span class="op">(</span><span class="st">"cauchy(0, 1)"</span>, class <span class="op">=</span> <span class="st">"sd"</span><span class="op">)</span></span>
-<span><span class="va">prior_strong</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/set_prior.html">set_prior</a></span><span class="op">(</span><span class="st">"exponential(2)"</span>, class <span class="op">=</span> <span class="st">"sd"</span><span class="op">)</span></span>
+<span><span class="va">prior_weak</span> <span class="op">&lt;-</span> <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/set_prior.html" class="external-link">set_prior</a></span><span class="op">(</span><span class="st">"cauchy(0, 5)"</span>, class <span class="op">=</span> <span class="st">"sd"</span><span class="op">)</span></span>
+<span><span class="va">prior_mod</span> <span class="op">&lt;-</span> <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/set_prior.html" class="external-link">set_prior</a></span><span class="op">(</span><span class="st">"cauchy(0, 1)"</span>, class <span class="op">=</span> <span class="st">"sd"</span><span class="op">)</span></span>
+<span><span class="va">prior_strong</span> <span class="op">&lt;-</span> <span class="fu">brms</span><span class="fu">::</span><span class="fu"><a href="https://paulbuerkner.com/brms/reference/set_prior.html" class="external-link">set_prior</a></span><span class="op">(</span><span class="st">"exponential(2)"</span>, class <span class="op">=</span> <span class="st">"sd"</span><span class="op">)</span></span>
 <span></span>
 <span><span class="va">g_weak</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/gstudy.html">gstudy</a></span><span class="op">(</span><span class="va">Score</span> <span class="op">~</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Person</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Task</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Rater</span><span class="op">)</span> <span class="op">+</span></span>
 <span>                 <span class="op">(</span><span class="fl">1</span> <span class="op">|</span> <span class="va">Person</span><span class="op">:</span><span class="va">Task</span><span class="op">)</span>,</span>
@@ -5854,9 +5838,9 @@ act as a scale. The posterior becomes much closer to a Gaussian, and HMC
 samples it efficiently. brms automatically uses non-centered
 parameterization when the data suggest it is needed (small variance
 components, near-singular fits); you can force it manually by setting
-<code>bf(y ~ ..., autoscale = FALSE)</code> or by specifying the model
-in a form that separates location and scale. The diagnostic to watch
-for: if you see divergent transitions in <code>brms</code> output
+<code>brms::bf(y ~ ..., autoscale = FALSE)</code> or by specifying the
+model in a form that separates location and scale. The diagnostic to
+watch for: if you see divergent transitions in <code>brms</code> output
 (printed as “divergent transitions after warmup”), it usually indicates
 that the centered parameterization is the wrong choice and non-centered
 would help.</p>

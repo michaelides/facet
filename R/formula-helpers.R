@@ -42,7 +42,7 @@ is_multivariate <- function(formula) {
 
 #' Extract set_rescor Setting from Formula
 #'
-#' Parses the formula to detect if set_rescor() is specified and returns its value.
+#' Parses the formula to detect if brms::set_rescor() is specified and returns its value.
 #' Returns FALSE by default (no residual correlations) if not specified.
 #'
 #' @param formula A formula object.
@@ -403,12 +403,10 @@ extract_response_names <- function(formula) {
     }
 
     if (length(resp_names) == 0 && inherits(formula, c("brmsformula", "bform"))) {
-      if (requireNamespace("brms", quietly = TRUE)) {
-        resp_names <- tryCatch(
-          brms::response_names(formula),
-          error = function(e) character()
-        )
-      }
+      resp_names <- tryCatch(
+        response_names(formula),
+        error = function(e) character()
+      )
     }
 
     if (length(resp_names) == 0) {
@@ -417,9 +415,9 @@ extract_response_names <- function(formula) {
 
     return(resp_names)
   } else {
-    if (inherits(formula, c("brmsformula", "bform")) && requireNamespace("brms", quietly = TRUE)) {
+    if (inherits(formula, c("brmsformula", "bform"))) {
       resp <- tryCatch(
-        brms::response_names(formula),
+        response_names(formula),
         error = function(e) NULL
       )
       if (!is.null(resp) && length(resp) > 0) {
@@ -641,7 +639,7 @@ validate_interaction_levels <- function(formula, data, estimator = "lme4") {
       "meaning the interaction variance cannot be distinguished from residual variance.\n\n",
       "Solutions:\n",
       " 1. Remove the problematic interaction term from your model\n",
-      " 2. Use method = \"mom\" for ANOVA-based estimation which handles this differently\n",
+      " 2. Use method = \"aov\" for ANOVA-based estimation which handles this differently\n",
       " 3. Use estimator = \"brms\" for Bayesian estimation\n\n",
       "Note: In a fully crossed design where all facets are crossed with each other, ",
       "the highest-order interaction is typically confounded with the residual and should not be included.",

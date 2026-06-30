@@ -11,7 +11,7 @@ fit_brms(formula, data, prior = NULL, ...)
 
 \item{data}{A data frame.}
 
-\item{prior}{A brmsprior object or list of priors as created by \code{\link[=set_prior]{set_prior()}}
+\item{prior}{A brmsprior object or list of priors as created by \code{\link[brms:set_prior]{brms::set_prior()}}
 or related functions. If NULL, default priors are used.}
 
 \item{...}{Additional arguments passed to \code{\link[brms:brm]{brms::brm()}}.}

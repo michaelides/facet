@@ -1,4 +1,4 @@
-# Build Per-Dimension Sample Size Info from a mom Unbalanced Fit
+# Build Per-Dimension Sample Size Info from a aov Unbalanced Fit
 
 For wide-format aov fits with `unbalanced = TRUE`, the per-response N is
 stored as a named list on the aovfit object. This adapter reconstructs a

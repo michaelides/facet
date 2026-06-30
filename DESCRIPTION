@@ -1,6 +1,6 @@
 Package: facet
 Title: facet: framework for Generalizability Theory
-Version: 0.0.8
+Version: 0.0.11
 Authors@R: c(
     person("George", "Michaelides", email = "g.michaelides@uea.ac.uk", role = c("aut", "cre")),
     person("Duncan", "Jackson", email = "duncan.jackson@kcl.ac.uk", role = "aut")
@@ -12,11 +12,12 @@ Description: Conduct generalizability theory analyses using variance component
     (estimating variance components) and D-studies (computing generalizability
     and dependability coefficients).
 License: GPL-3
-Depends: R (>= 4.0.0)
+Depends:
+    R (>= 4.0.0),
+    brms,
+    posterior
 Imports:
   lme4,
-  brms,
-  posterior,
   reformulas,
   tibble,
   dplyr,
@@ -27,8 +28,7 @@ Imports:
   magrittr,
   purrr,
   broom,
-  ggplot2,
-  tidyselect
+  ggplot2
 Suggests:
   testthat (>= 3.0.0),
   knitr,
@@ -45,7 +45,6 @@ Collate:
     classes.R
     estimators.R
     estimator-aov.R
-    brms-helpers.R
     formula-helpers.R
     coefficient-helpers.R
     gstudy.R
@@ -61,7 +60,6 @@ Collate:
     estimation-warnings.R
     gt-draws.R
     sample-sizes.R
-    priors.R
     latent.R
     simulate.R
     plot-ranef.R

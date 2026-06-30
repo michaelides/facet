@@ -1,12 +1,7 @@
 # Classify Error Components for D-Study
 
 Unified function that determines which variance components belong to
-relative and absolute error, consolidating the logic previously
-duplicated across
-[`compute_relative_error()`](https://github.com/yourorg/facet/reference/compute_relative_error.md),
-[`compute_absolute_error()`](https://github.com/yourorg/facet/reference/compute_absolute_error.md),
-and
-[`identify_error_components_for_draws()`](https://github.com/yourorg/facet/reference/identify_error_components_for_draws.md).
+relative and absolute error.
 
 ## Usage
 

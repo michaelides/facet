@@ -24,7 +24,7 @@ test_that("is.mgstudy returns TRUE for mgstudy objects", {
   skip_on_cran()
 
   result <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -36,7 +36,7 @@ test_that("is.gstudy returns FALSE for mgstudy objects", {
   skip_on_cran()
 
   result <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -52,7 +52,7 @@ test_that("mgstudy object has correct structure", {
   skip_on_cran()
 
   result <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -70,7 +70,7 @@ test_that("mgstudy stores dimensions correctly", {
   skip_on_cran()
 
   result <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -87,7 +87,7 @@ test_that("mgstudy variance_components has dim column", {
   skip_on_cran()
 
   result <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -100,7 +100,7 @@ test_that("mgstudy variance_components has rows for each dimension", {
   skip_on_cran()
 
   result <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -121,7 +121,7 @@ test_that("mgstudy variance_components component names are consistent", {
   skip_on_cran()
 
   result <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -163,7 +163,7 @@ test_that("print.mgstudy works", {
   skip_on_cran()
 
   result <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -177,7 +177,7 @@ test_that("summary.mgstudy works", {
   skip_on_cran()
 
   result <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -191,7 +191,7 @@ test_that("print.mgstudy displays residual correlations in long format by defaul
   skip_on_cran()
 
   result <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -205,7 +205,7 @@ test_that("print.mgstudy can display correlations in matrix format", {
   skip_on_cran()
 
   result <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -218,7 +218,7 @@ test_that("summary.mgstudy displays residual correlations in long format by defa
   skip_on_cran()
 
   result <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -231,7 +231,7 @@ test_that("summary.mgstudy can display correlations in matrix format", {
   skip_on_cran()
 
   result <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -244,7 +244,7 @@ test_that("mgstudy correlations include full statistics", {
   skip_on_cran()
 
   result <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -258,7 +258,7 @@ test_that("mgstudy stores both tibble and matrix correlation formats", {
   skip_on_cran()
 
   result <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -278,7 +278,7 @@ test_that("dstudy accepts mgstudy objects", {
   skip_on_cran()
 
   g <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -295,7 +295,7 @@ test_that("dstudy coefficients have dim column for mgstudy", {
   skip_on_cran()
 
   g <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -310,7 +310,7 @@ test_that("dstudy computes coefficients per dimension", {
   skip_on_cran()
 
   g <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -327,7 +327,7 @@ test_that("dstudy is_multivariate field is set correctly", {
   skip_on_cran()
 
   g <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -342,7 +342,7 @@ test_that("dstudy handles multivariate sweep mode", {
   skip_on_cran()
   
   g <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -361,7 +361,7 @@ test_that("print.dstudy separates tables by dimension for sweep", {
   skip_on_cran()
   
   g <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -379,7 +379,7 @@ test_that("summary.dstudy separates tables by dimension for sweep", {
   skip_on_cran()
   
   g <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -400,7 +400,7 @@ test_that("plot.dstudy facets by dimension for multivariate sweep", {
   skip_on_cran()
   
   g <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -420,7 +420,7 @@ test_that("plot.dstudy facets by dimension for single coefficient", {
   skip_on_cran()
   
   g <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -441,7 +441,7 @@ test_that("posterior estimation produces separate results per dimension", {
   skip_on_cran()
   
   g <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -459,7 +459,7 @@ test_that("posterior sweep produces separate results per dimension", {
   skip_on_cran()
   
   g <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -476,7 +476,7 @@ test_that("posterior results are consistent with simple estimation", {
   skip_on_cran()
   
   g <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms",
     chains = 2,
@@ -503,7 +503,7 @@ test_that("no deprecated posterior_samples warning", {
   skip_on_cran()
   
   g <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -521,12 +521,12 @@ test_that("extract_variance_draws returns correct structure for multivariate", {
   skip_if_not_installed("posterior")
   
   g <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
   
-  draws <- brms::as_draws_matrix(g$model)
+  draws <- as_draws_matrix(g$model)
   vc_draws <- facet:::extract_variance_draws(g, draws)
   
   # Should be nested list
@@ -552,7 +552,7 @@ test_that("mgstudy object of measurement is single value", {
   skip_on_cran()
 
   result <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -565,7 +565,7 @@ test_that("mgstudy object of measurement defaults to first facet", {
   skip_on_cran()
 
   result <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -583,7 +583,7 @@ test_that("plot.mgstudy returns ggplot for variance type", {
   skip_if_not_installed("ggplot2")
 
   result <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -600,7 +600,7 @@ test_that("plot.mgstudy returns ggplot for proportion type", {
   skip_if_not_installed("ggplot2")
 
   result <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -617,7 +617,7 @@ test_that("plot.mgstudy returns ggplot for forest type with CIs", {
   skip_if_not_installed("ggplot2")
 
   result <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -634,7 +634,7 @@ test_that("plot.mgstudy falls back to variance for forest without CIs", {
   skip_if_not_installed("ggplot2")
 
   result <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -647,7 +647,7 @@ test_that("plot.mgstudy falls back to variance for forest without CIs", {
   expect_s3_class(p, "ggplot")
 })
 
-test_that("plot.mgstudy works with mom estimator", {
+test_that("plot.mgstudy works with aov estimator", {
   skip_if_not_installed("ggplot2")
 
   test_data_mv_mom <- data.frame(
@@ -660,7 +660,7 @@ test_that("plot.mgstudy works with mom estimator", {
   result <- gstudy(
     mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv_mom,
-    estimator = "mom"
+    estimator = "aov"
   )
 
   p <- plot(result, type = "variance")
@@ -782,7 +782,7 @@ test_that("mgstudy stores both correlations and covariances for brms models", {
   skip_on_cran()
 
   result <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | pr | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | pr | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms",
     chains = 2,
@@ -800,7 +800,7 @@ test_that("mgstudy stores random effect correlations for correlated effects", {
   skip_on_cran()
 
   result <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | pr | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | pr | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms",
     chains = 2,
@@ -818,7 +818,7 @@ test_that("summary.mgstudy displays random effect correlations for correlated ef
   skip_on_cran()
 
   result <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | pr | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | pr | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms",
     chains = 2,
@@ -835,7 +835,7 @@ test_that("summary.mgstudy displays random effect correlations with vc_format = 
   skip_on_cran()
 
   result <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | pr | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | pr | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms",
     chains = 2,
@@ -852,7 +852,7 @@ test_that("summary.mgstudy displays random effect correlations with vc_format = 
   skip_on_cran()
 
   result <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | pr | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | pr | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms",
     chains = 2,
@@ -876,23 +876,23 @@ test_data_mv_unbalanced <- data.frame(
 )
 test_data_mv_unbalanced$B[sample(1:100, 20)] <- NA
 
-test_that("gstudy with mom estimator and unbalanced = TRUE sets is_unbalanced and n_per_dim", {
+test_that("gstudy with aov estimator and unbalanced = TRUE sets is_unbalanced and n_per_dim", {
   result <- gstudy(
-    brms::mvbind(A, B) ~ (1 | id) + (1 | item),
+    mvbind(A, B) ~ (1 | id) + (1 | item),
     data = test_data_mv_unbalanced,
-    estimator = "mom",
+    estimator = "aov",
     unbalanced = TRUE
   )
 
   expect_true(isTRUE(result$is_unbalanced))
-  expect_equal(result$estimator, "mom")
+  expect_equal(result$estimator, "aov")
   expect_equal(result$dimensions, c("A", "B"))
   expect_false(is.null(result$n_per_dim))
   expect_equal(result$n_per_dim$A, 100)
   expect_equal(result$n_per_dim$B, 80)
 })
 
-test_that("gstudy with mom balanced (default) does not set is_unbalanced", {
+test_that("gstudy with aov balanced (default) does not set is_unbalanced", {
   balanced_data <- data.frame(
     id   = factor(rep(1:20, 5)),
     item = factor(rep(1:5, each = 20)),
@@ -901,9 +901,9 @@ test_that("gstudy with mom balanced (default) does not set is_unbalanced", {
   )
 
   result <- gstudy(
-    brms::mvbind(A, B) ~ (1 | id) + (1 | item),
+    mvbind(A, B) ~ (1 | id) + (1 | item),
     data = balanced_data,
-    estimator = "mom"
+    estimator = "aov"
   )
 
   expect_false(isTRUE(result$is_unbalanced))
@@ -912,9 +912,9 @@ test_that("gstudy with mom balanced (default) does not set is_unbalanced", {
 
 test_that("print.mgstudy surfaces the unbalanced banner and per-dim totals", {
   result <- gstudy(
-    brms::mvbind(A, B) ~ (1 | id) + (1 | item),
+    mvbind(A, B) ~ (1 | id) + (1 | item),
     data = test_data_mv_unbalanced,
-    estimator = "mom",
+    estimator = "aov",
     unbalanced = TRUE
   )
 
@@ -927,9 +927,9 @@ test_that("print.mgstudy surfaces the unbalanced banner and per-dim totals", {
 
 test_that("dstudy with per-dim n tibble uses per-dim sample sizes in non-posterior path", {
   result <- gstudy(
-    brms::mvbind(A, B) ~ (1 | id) + (1 | item),
+    mvbind(A, B) ~ (1 | id) + (1 | item),
     data = test_data_mv_unbalanced,
-    estimator = "mom",
+    estimator = "aov",
     unbalanced = TRUE
   )
 
@@ -953,15 +953,15 @@ test_that("dstudy with per-dim n tibble uses per-dim sample sizes in non-posteri
 
   sigma_A <- d$coefficients$sigma2_delta[d$coefficients$dim == "A"]
   sigma_B <- d$coefficients$sigma2_delta[d$coefficients$dim == "B"]
-  expect_equal(sigma_A, vc_A_resid / (20 * 5), tolerance = 1e-10)
-  expect_equal(sigma_B, vc_B_resid / (16 * 4), tolerance = 1e-10)
+  expect_equal(sigma_A, vc_A_resid / 5, tolerance = 1e-10)
+  expect_equal(sigma_B, vc_B_resid / 4, tolerance = 1e-10)
 })
 
 test_that("dstudy with n as a per-dim tibble keeps the coefficients tibble free of facet columns", {
   result <- gstudy(
-    brms::mvbind(A, B) ~ (1 | id) + (1 | item),
+    mvbind(A, B) ~ (1 | id) + (1 | item),
     data = test_data_mv_unbalanced,
-    estimator = "mom",
+    estimator = "aov",
     unbalanced = TRUE
   )
 
@@ -1006,7 +1006,7 @@ test_that("mgstudy variance components are stored at 4 decimal places by default
   skip_on_cran()
 
   g <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -1024,7 +1024,7 @@ test_that("print.mgstudy default uses 4 decimal places", {
   skip_on_cran()
 
   g <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -1040,7 +1040,7 @@ test_that("summary.mgstudy default uses 4 decimal places", {
   skip_on_cran()
 
   g <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -1056,7 +1056,7 @@ test_that("tidy.mgstudy returns a tibble with numeric columns at 4 decimal place
   skip_on_cran()
 
   g <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -1077,7 +1077,7 @@ test_that("tidy.mgstudy digits argument overrides default", {
   skip_on_cran()
 
   g <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )
@@ -1095,7 +1095,7 @@ test_that("print.mgstudy digits argument overrides default", {
   skip_on_cran()
 
   g <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = test_data_mv,
     estimator = "brms"
   )

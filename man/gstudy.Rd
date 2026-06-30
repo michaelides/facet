@@ -22,7 +22,7 @@ gstudy(
 \item{formula}{A formula specifying the G-study model. The left-hand side
 should be the outcome variable, and the right-hand side should specify
 the variance components using lme4-style syntax (e.g., \code{y ~ (1|person) + (1|item)}).
-For multivariate models, use brms syntax: \code{mvbind(y1, y2) ~ (1|person)}.}
+For multivariate models, use brms syntax: \code{brms::mvbind(y1, y2) ~ (1|person)}.}
 
 \item{data}{A data frame containing the variables in the formula.}
 
@@ -49,7 +49,7 @@ estimation. Default is FALSE. When TRUE:
 data using Henderson's Method III for variance component estimation.
 Correlations are computed using pairwise complete cases.
 \item For \strong{brms estimator}: Not implemented. Use long-format specification
-with \code{bf(Score ~ 0 + Dimension + (0+Dimension|Facet), sigma ~ 0 + Dimension)}
+with \code{brms::bf(Score ~ 0 + Dimension + (0+Dimension|Facet), sigma ~ 0 + Dimension)}
 for sparse multivariate data.
 \item For \strong{lme4 estimator}: Not applicable (lme4 does not support
 multivariate models).
@@ -58,7 +58,7 @@ multivariate models).
 \item{ci_method}{Character string specifying the method for confidence intervals
 for the lme4 estimator. One of "none" (default, no CIs), "profile" (more accurate,
 slower), or "boot" (bootstrap, most accurate, slowest).
-Only applicable for lme4 estimator; brms and mom provide CIs automatically.}
+Only applicable for lme4 estimator; brms and aov provide CIs automatically.}
 
 \item{nsim}{Integer: number of bootstrap simulations (only for ci_method = "boot").
 Default is 1000.}
@@ -66,9 +66,9 @@ Default is 1000.}
 \item{boot.type}{Character: bootstrap type, "perc" (percentile), "basic",
 or "norm" (normal-theory) (only for ci_method = "boot"). Default is "perc".}
 
-\item{prior}{A brmsprior object or list of priors created by \code{\link[=set_prior]{set_prior()}}
+\item{prior}{A brmsprior object or list of priors created by \code{\link[brms:set_prior]{brms::set_prior()}}
 or related functions. Only applicable when using brms estimator.
-Use \code{\link[=default_prior]{default_prior()}} to see available parameters for priors.}
+Use \code{\link[brms:default_prior]{brms::default_prior()}} to see available parameters for priors.}
 
 \item{...}{Additional arguments passed to the estimator fitting function
 (e.g., \code{lmer()} or \code{brm()}) and to \code{confint.merMod} for confidence intervals.}
@@ -139,7 +139,7 @@ g_bayes <- gstudy(Score ~ (1 | Person) + (1 | Task) + (1 | Rater) +
 )
 
 # Bayesian G-study with custom priors
-my_prior <- set_prior("normal(0, 1)", class = "sd", group = "Person")
+my_prior <- brms::set_prior("normal(0, 1)", class = "sd", group = "Person")
 g_bayes_prior <- gstudy(Score ~ (1 | Person) + (1 | Task) + (1 | Rater) +
   (1 | Person:Task),
   data = brennan,
@@ -152,7 +152,7 @@ g_bayes_prior <- gstudy(Score ~ (1 | Person) + (1 | Task) + (1 | Rater) +
 # Formatting data for multivariate example
 b_wide <- tidyr::pivot_wider(brennan, names_from = Task, values_from = Score,
   names_prefix = "Task")
-g_multi <- gstudy(mvbind(Task1, Task2) ~ (1 | Person) + (1 | Rater),
+g_multi <- gstudy(brms::mvbind(Task1, Task2) ~ (1 | Person) + (1 | Rater),
   data = b_wide,
   iter = 2000, cores = 4, refresh = 1000
 )

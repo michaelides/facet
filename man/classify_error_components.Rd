@@ -28,8 +28,6 @@ A list with:
 }
 \description{
 Unified function that determines which variance components belong to
-relative and absolute error, consolidating the logic previously
-duplicated across \code{compute_relative_error()}, \code{compute_absolute_error()},
-and \code{identify_error_components_for_draws()}.
+relative and absolute error.
 }
 \keyword{internal}

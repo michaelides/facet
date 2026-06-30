@@ -389,7 +389,7 @@ prmse(d_mv, optimize = "subscale")
 # Multivariate model with brms estimator (credible intervals available)
 library(brms)
 g_mv <- gstudy(
-  bf(Score ~ 0 + Subtest + (0 + Subtest | r | Person)),
+  brms::bf(Score ~ 0 + Subtest + (0 + Subtest | r | Person)),
   data = data, estimator = "brms",
   iter = 2000, cores = 4, refresh = 1000
 )

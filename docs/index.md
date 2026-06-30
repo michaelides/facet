@@ -22,7 +22,7 @@ linear mixed-effects models, offering:
   Maximum Likelihood); Bayesian approaches using **brms** (NUTS /
   Hamiltonian Monte Carlo)
 - **Univariate and multivariate analyses** using
-  [`mvbind()`](https://github.com/yourorg/facet/reference/mvbind.md)
+  [`mvbind()`](https://paulbuerkner.com/brms/reference/mvbind.html)
 - **Built-in datasets**: Includes classic G-theory datasets like
   `brennan` and `rajaratnam`
 - **Rich Visualization**: Built-in support for variance plots, D-study
@@ -111,7 +111,7 @@ plot_ranef(g, which = "Person")
   based on your formula structure
 - **Univariate and multivariate G-studies** — analyze multiple outcomes
   simultaneously using
-  [`mvbind()`](https://github.com/yourorg/facet/reference/mvbind.md)
+  [`mvbind()`](https://paulbuerkner.com/brms/reference/mvbind.html)
 - **Support for Complex Designs** — full support for crossed, nested,
   and mixed designs
 - **Sample size exploration** — rapidly evaluate reliability across

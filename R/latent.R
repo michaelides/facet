@@ -63,12 +63,6 @@ latent <- function(x, universe = NULL, ...) {
 
 #' @rdname latent
 #' @export
-latent.default <- function(x, universe = NULL, ...) {
-  stop("'x' must be a gstudy or mgstudy object", call. = FALSE)
-}
-
-#' @rdname latent
-#' @export
 latent.gstudy <- function(x, universe = NULL, ...) {
   object <- x$object
   if (is.null(object)) {

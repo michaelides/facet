@@ -18,8 +18,8 @@ Kings Business School, Kings College London
 **facet** provides a comprehensive framework for conducting Generalizability Theory (G-theory) analyses using variance component models. It provides a bridge between classical test theory and standard linear mixed-effects models, offering:
 
 - **Multiple estimators**: Frequentist approaches using **aov** (ANOVA-based estimation / method of moments) and **lme4** (Restricted Maximum Likelihood); Bayesian approaches using **brms** (NUTS / Hamiltonian Monte Carlo)
-- **Univariate and multivariate analyses** using `mvbind()`
-- **Built-in datasets**: Includes classic G-theory datasets like `brennan` and `rajaratnam`
+- **Univariate and multivariate analyses**
+- **Built-in datasets**: Includes classic G-theory datasets from Brennan(2001)
 - **Rich Visualization**: Built-in support for variance plots, D-study sweeps, and random effects caterpillar plots
 
 ## Installation

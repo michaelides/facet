@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">facet</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.8</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.11</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -46,6 +46,10 @@
     <p>The facet package provides tools for conducting generalizability theory analyses
 using variance component models. It supports multiple estimators including lme4
 for frequentist analyses and brms for Bayesian analyses.</p>
+<p>brms and posterior are in <code>Depends</code>, so both are attached automatically by
+<code><a href="https://rdrr.io/r/base/library.html" class="external-link">library(facet)</a></code>; there is no need to call <code><a href="https://github.com/paul-buerkner/brms" class="external-link">library(brms)</a></code> or
+<code><a href="https://mc-stan.org/posterior/" class="external-link">library(posterior)</a></code> separately when using the brms estimator or working
+with posterior draws.</p>
 <p>Key functions:</p><ul><li><p><code><a href="gstudy.html">gstudy()</a></code>: Conduct a G-study to estimate variance components</p></li>
 <li><p><code><a href="dstudy.html">dstudy()</a></code>: Conduct a D-study to compute reliability coefficients</p></li>
 </ul></div>

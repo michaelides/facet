@@ -15,7 +15,7 @@ measurement procedures accordingly.
 The **facet** package provides comprehensive tools for conducting
 G-theory analyses using variance component models. It supports three
 estimation estimators: frequentist approaches using **lme4** (Restricted
-Maximum Likelihood) and **mom** (ANOVA-based Estimation/ANOVA-based),
+Maximum Likelihood) and **aov** (ANOVA-based Estimation/ANOVA-based),
 and Bayesian estimation using **brms** (No-U-Turn Sampler/Hamiltonian
 Monte Carlo via Stan). The package provides a unified interface for
 univariate and multivariate designs, with full support for G-studies,
@@ -209,7 +209,7 @@ given dataset:
     an interaction has as many unique combinations as observations
     (i.e., one observation per cell), the interaction is algebraically
     indistinguishable from the residual error. The `lme4` estimator will
-    refuse to fit such a model, and the `mom` and `brms` estimators will
+    refuse to fit such a model, and the `aov` and `brms` estimators will
     silently absorb that interaction into the residual. The correct
     specification is to leave it out of the formula. In every built-in
     dataset that has one observation per fully crossed cell, the
@@ -293,7 +293,7 @@ variance-component estimates and the G/Phi coefficients computed from
 them. Cronbach, Gleser, Nanda, & Rajaratnam (1972) and Brennan (2001)
 are emphatic on this point—a properly specified G-theory model includes
 every estimable interaction by design. Over-specifying (adding a
-confounded interaction) is detected and rejected by `lme4`; with `mom`
+confounded interaction) is detected and rejected by `lme4`; with `aov`
 or `brms` it is silently absorbed into the residual, which is harmless
 but obscures the model structure. The canonical formulas in this
 vignette always take the middle path: every estimable interaction is
@@ -469,7 +469,7 @@ components.
 ``` r
 
 # Wide format: Task1, Task2, Task3 as separate columns
-gstudy(mvbind(Task1, Task2, Task3) ~ (1|Person) + (1|Rater), data = data_wide)
+gstudy(brms::mvbind(Task1, Task2, Task3) ~ (1|Person) + (1|Rater), data = data_wide)
 ```
 
 **Long-format** models allow different sample sizes per dimension
@@ -478,7 +478,7 @@ gstudy(mvbind(Task1, Task2, Task3) ~ (1|Person) + (1|Rater), data = data_wide)
 ``` r
 
 # Long format: single Score column with Subtest indicator
-gstudy(bf(Score ~ 0 + Subtest + (0+Subtest|r|Person), sigma ~ 0 + Subtest),
+gstudy(brms::bf(Score ~ 0 + Subtest + (0+Subtest|r|Person), sigma ~ 0 + Subtest),
        data = data_long, estimator = "brms",
        iter = 2000, cores = 4, refresh = 1000)
 ```
@@ -1265,13 +1265,12 @@ g_brms <- gstudy(Score ~ (1|Person) + (1|Task) + (1|Rater) +
                  iter = 2000, cores = 4, refresh = 1000)
 
 # With custom priors
-library(brms)
 my_prior <- c(
-  set_prior("exponential(1)", class = "sd", group = "Person"),
-  set_prior("exponential(0.5)", class = "sd", group = "Task"),
-  set_prior("exponential(1)", class = "sd", group = "Rater"),
-  set_prior("exponential(1)", class = "sd", group = "Person:Task"),
-  set_prior("exponential(1)", class = "sigma")
+  brms::set_prior("exponential(1)", class = "sd", group = "Person"),
+  brms::set_prior("exponential(0.5)", class = "sd", group = "Task"),
+  brms::set_prior("exponential(1)", class = "sd", group = "Rater"),
+  brms::set_prior("exponential(1)", class = "sd", group = "Person:Task"),
+  brms::set_prior("exponential(1)", class = "sigma")
 )
 g_custom <- gstudy(Score ~ (1|Person) + (1|Task) + (1|Rater) +
                    (1|Person:Task),
@@ -1280,7 +1279,7 @@ g_custom <- gstudy(Score ~ (1|Person) + (1|Task) + (1|Rater) +
 
 # Multivariate Bayesian G-study (requires a fully crossed design;
 # see the `crossed_wide` data defined in the Multivariate G-Study section)
-g_mv <- gstudy(mvbind(Task1, Task2, Task3) ~ (1|Person) + (1|Rater),
+g_mv <- gstudy(brms::mvbind(Task1, Task2, Task3) ~ (1|Person) + (1|Rater),
                data = crossed_wide, estimator = "brms",
                iter = 2000, cores = 4, refresh = 1000)
 ```
@@ -1316,10 +1315,8 @@ The Bayesian estimator requires additional packages:
 library(facet)
 
 # Bayesian estimation
-library(brms)
 
 # Posterior manipulation
-library(posterior)
 
 # Visualization
 library(ggplot2)
@@ -1397,20 +1394,20 @@ zero.**
 
 # Weakly informative (recommended for most applications)
 prior_weak <- c(
-  set_prior("cauchy(0, 2)", class = "sd"),
-  set_prior("cauchy(0, 2)", class = "sigma")
+  brms::set_prior("cauchy(0, 2)", class = "sd"),
+  brms::set_prior("cauchy(0, 2)", class = "sigma")
 )
 
 # Slightly informative (when some variance components expected small)
 prior_reg <- c(
-  set_prior("exponential(1)", class = "sd"),
-  set_prior("exponential(1)", class = "sigma")
+  brms::set_prior("exponential(1)", class = "sd"),
+  brms::set_prior("exponential(1)", class = "sigma")
 )
 
 # Strongly regularizing (for very small samples or complex designs)
 prior_strong <- c(
-  set_prior("exponential(2)", class = "sd"),
-  set_prior("exponential(2)", class = "sigma")
+  brms::set_prior("exponential(2)", class = "sd"),
+  brms::set_prior("exponential(2)", class = "sigma")
 )
 ```
 
@@ -1428,7 +1425,7 @@ Or more informative if the scale of measurement is known:
 ``` r
 
 # If scores are expected around 5 on a 1-10 scale
-prior_mean <- set_prior("normal(5, 2)", class = "Intercept")
+prior_mean <- brms::set_prior("normal(5, 2)", class = "Intercept")
 ```
 
 **Why HMC matters specifically for G-theory.** G-theory produces
@@ -1449,7 +1446,7 @@ quantification for reliability coefficients.
 ``` r
 
 # If scores are expected around 5 on a 1-10 scale
-prior_mean <- set_prior("normal(5, 2)", class = "Intercept")
+prior_mean <- brms::set_prior("normal(5, 2)", class = "Intercept")
 ```
 
 ### Comparison of Estimation Methods
@@ -2275,27 +2272,26 @@ View and modify default priors:
 ``` r
 
 # View default priors for a model
-library(brms)
-default_prior(Score ~ (1 | Person) + (1 | Task) + (1 | Rater) +
+brms::default_prior(Score ~ (1 | Person) + (1 | Task) + (1 | Rater) +
                 (1 | Person:Task),
               data = brennan)
 
 # Define custom priors
 my_prior <- c(
   # Person variance: half-Cauchy with scale 1
-  set_prior("cauchy(0, 1)", class = "sd", group = "Person"),
+  brms::set_prior("cauchy(0, 1)", class = "sd", group = "Person"),
 
   # Task variance: exponential with rate 1
-  set_prior("exponential(1)", class = "sd", group = "Task"),
+  brms::set_prior("exponential(1)", class = "sd", group = "Task"),
 
   # Rater variance: exponential with rate 0.5 (more spread)
-  set_prior("exponential(0.5)", class = "sd", group = "Rater"),
+  brms::set_prior("exponential(0.5)", class = "sd", group = "Rater"),
 
   # Person:Task interaction: exponential with rate 1
-  set_prior("exponential(1)", class = "sd", group = "Person:Task"),
+  brms::set_prior("exponential(1)", class = "sd", group = "Person:Task"),
 
   # Residual: half-Cauchy with scale 1
-  set_prior("cauchy(0, 1)", class = "sigma")
+  brms::set_prior("cauchy(0, 1)", class = "sigma")
 )
 
 g_custom <- gstudy(
@@ -2315,7 +2311,7 @@ Check sensitivity to prior choice:
 ``` r
 
 # Weakly informative prior
-prior_weak <- set_prior("cauchy(0, 5)", class = "sd")
+prior_weak <- brms::set_prior("cauchy(0, 5)", class = "sd")
 g_weak <- gstudy(
   Score ~ (1 | Person) + (1 | Task),
   data = brennan,
@@ -2325,7 +2321,7 @@ g_weak <- gstudy(
 )
 
 # More informative prior
-prior_info <- set_prior("exponential(1)", class = "sd")
+prior_info <- brms::set_prior("exponential(1)", class = "sd")
 g_info <- gstudy(
   Score ~ (1 | Person) + (1 | Task),
   data = brennan,
@@ -2346,7 +2342,7 @@ parameters and shows how the posteriors respond.
 ``` r
 
 # Fit two models with contrasting priors
-prior_weak_run <- set_prior("cauchy(0, 5)", class = "sd")
+prior_weak_run <- brms::set_prior("cauchy(0, 5)", class = "sd")
 g_weak_run <- gstudy(
   Score ~ (1 | Person) + (1 | Task),
   data = brennan,
@@ -2368,7 +2364,7 @@ g_weak_run <- gstudy(
 #> 1 error generated.
 #> make: *** [foo.o] Error 1
 
-prior_info_run <- set_prior("exponential(1)", class = "sd")
+prior_info_run <- brms::set_prior("exponential(1)", class = "sd")
 g_info_run <- gstudy(
   Score ~ (1 | Person) + (1 | Task),
   data = brennan,
@@ -2406,21 +2402,14 @@ bind_rows(
 #> 4 exponential(1) Person    0.692 0.065 2.284 
 #> 5 exponential(1) Task      0.973 0.067 4.245 
 #> 6 exponential(1) Residual  3.424 2.622 4.481 
-#> pling)
-#> Chain 1: Iteration:  501 / 2000 [ 25%]  (Sampling)
-#> Chain 2: Iteration: 1500 / 2000 [ 75%]  (Sampling)
-#> Chain 1: Iteration: 1500 / 2000 [ 75%]  (Sampling)
-#> Chain 2: Iteration: 2000 / 2000 [100%]  (Sampling)
-#> Chain 2: 
-#> Chain 2:  Elapsed Time: 0.088 seconds (Warm-up)
-#> Chain 2:                0.144 seconds (Sampling)
-#> Chain 2:                0.232 seconds (Total)
+#> Chain 2:                0.141 seconds (Sampling)
+#> Chain 2:                0.225 seconds (Total)
 #> Chain 2: 
 #> Chain 1: Iteration: 2000 / 2000 [100%]  (Sampling)
 #> Chain 1: 
-#> Chain 1:  Elapsed Time: 0.092 seconds (Warm-up)
-#> Chain 1:                0.171 seconds (Sampling)
-#> Chain 1:                0.263 seconds (Total)
+#> Chain 1:  Elapsed Time: 0.088 seconds (Warm-up)
+#> Chain 1:                0.169 seconds (Sampling)
+#> Chain 1:                0.257 seconds (Total)
 #> Chain 1:
 ```
 
@@ -2441,7 +2430,6 @@ matters most.**
 ``` r
 
 # Extract and check diagnostics
-library(posterior)
 
 # View Rhat values (should be near 1.0)
 g_bayes$variance_components %>%
@@ -2468,7 +2456,6 @@ inference, predictive checks, and visualization.
 
 ``` r
 
-library(posterior)
 
 # Extract draws matrix
 draws <- as_draws_matrix(g_bayes$model)
@@ -2495,9 +2482,9 @@ g_bayes$variance_components
 # Different credible interval levels
 g_bayes$variance_components %>%
   dplyr::mutate(
-    q50 = posterior::quantile2(draws[, "sd_Person__Intercept"], probs = 0.5),
-    q90_lower = posterior::quantile2(draws[, "sd_Person__Intercept"], probs = 0.05),
-    q90_upper = posterior::quantile2(draws[, "sd_Person__Intercept"], probs = 0.95)
+    q50 = quantile2(draws[, "sd_Person__Intercept"], probs = 0.5),
+    q90_lower = quantile2(draws[, "sd_Person__Intercept"], probs = 0.05),
+    q90_upper = quantile2(draws[, "sd_Person__Intercept"], probs = 0.95)
   )
 ```
 
@@ -3022,18 +3009,18 @@ d_ci_90 <- dstudy(
 ### Multivariate G-Study
 
 > **Data note.**
-> [`mvbind()`](https://github.com/yourorg/facet/reference/mvbind.md)
+> [`brms::mvbind()`](https://paulbuerkner.com/brms/reference/mvbind.html)
 > requires wide-format data with one row per (Person, Rater) cell and
 > one column per task/dimension. The `brennan` dataset is
 > Rater-nested-in-Task, so its wide pivot has missing values for every
 > row. To illustrate
-> [`mvbind()`](https://github.com/yourorg/facet/reference/mvbind.md)
+> [`brms::mvbind()`](https://paulbuerkner.com/brms/reference/mvbind.html)
 > properly, the examples below use a small synthetic **fully crossed**
 > Person $`\times`$ Task $`\times`$ Rater design in which every rater
 > rates every person on every task.
 
 For multiple outcome variables, use the **brms** estimator with
-[`mvbind()`](https://github.com/yourorg/facet/reference/mvbind.md):
+[`brms::mvbind()`](https://paulbuerkner.com/brms/reference/mvbind.html):
 
 ``` r
 
@@ -3076,7 +3063,7 @@ head(crossed_wide)
 
 # Multivariate G-study
 g_mv <- gstudy(
-  mvbind(Task1, Task2, Task3) ~ (1 | Person) + (1 | Rater),
+  brms::mvbind(Task1, Task2, Task3) ~ (1 | Person) + (1 | Rater),
   data = crossed_wide,
   estimator = "brms",
   iter = 2000, cores = 4, refresh = 1000
@@ -3209,7 +3196,7 @@ equal weights (1 for each dimension):
 
 # Multivariate G-study on the fully crossed synthetic data
 g_mv <- gstudy(
-  mvbind(Task1, Task2, Task3) ~ (1 | Person) + (1 | Rater),
+  brms::mvbind(Task1, Task2, Task3) ~ (1 | Person) + (1 | Rater),
   data = crossed_wide,
   estimator = "brms",
   iter = 2000, cores = 4, refresh = 1000
@@ -3293,7 +3280,7 @@ Composite coefficients are useful when:
     composite is simply the weighted sum of variances
 
 3.  **Sample size requirements**: For unbalanced designs (different
-    sample sizes per dimension), you have two options. With the `mom`
+    sample sizes per dimension), you have two options. With the `aov`
     estimator, pass `unbalanced = TRUE` to
     [`gstudy()`](https://github.com/yourorg/facet/reference/gstudy.md)
     and supply a per-dimension `n` tibble to
@@ -3301,8 +3288,9 @@ Composite coefficients are useful when:
     facet `g` and `phi` coefficients are then computed per-dimension
     with the correct divisor. With the `brms` estimator, reshape to long
     format and use
-    [`bf()`](https://github.com/yourorg/facet/reference/bf.md) syntax;
-    this also handles nesting and dimension-specific residual variances
+    [`brms::bf()`](https://paulbuerkner.com/brms/reference/brmsformula.html)
+    syntax; this also handles nesting and dimension-specific residual
+    variances
 
 4.  **Posterior estimation**: For Bayesian models, composite
     coefficients are computed for each posterior draw, properly
@@ -3349,7 +3337,7 @@ head(crossed_wide)
 
 # Multivariate G-study
 g_mv_wide <- gstudy(
-  mvbind(Task1, Task2, Task3) ~ (1 | Person) + (1 | Rater),
+  brms::mvbind(Task1, Task2, Task3) ~ (1 | Person) + (1 | Rater),
   data = crossed_wide,
   estimator = "brms",
   iter = 2000, cores = 4, refresh = 1000
@@ -3372,7 +3360,7 @@ head(rajaratnam)
 
 # Multivariate G-study with long format
 g_mv_long <- gstudy(
-  bf(Score ~ 0 + Subtest +
+  brms::bf(Score ~ 0 + Subtest +
          (0 + Subtest | r | Person) +
          (0 + Subtest || ItemId)),
   sigma ~ 0 + Subtest,
@@ -3464,12 +3452,12 @@ crossed_wide <- crossed_data %>%
 
 # Long format on a multivariate variable: each row is a (person, task) score
 # and the multivariate response is built from the columns of crossed_data.
-# (The brms bf() syntax is more complex; see Multivariate G-Study section
+# (The brms brms::bf() syntax is more complex; see Multivariate G-Study section
 # for the full multivariate model.)
 
 # Wide-format G-study (default for multivariate)
 g_wide_run <- gstudy(
-  mvbind(Task1, Task2, Task3) ~ (1 | Person) + (1 | Rater),
+  brms::mvbind(Task1, Task2, Task3) ~ (1 | Person) + (1 | Rater),
   data = crossed_wide,
   estimator = "brms",
   chains = 2, iter = 2000, warmup = 500, seed = 123, cores = 4, refresh = 1000
@@ -3485,9 +3473,9 @@ and gives you residual correlations between dimensions for free. When
 the data are *unbalanced* — for example, some persons have Task1 and
 Task2 but not Task3, or items are nested within subtests with different
 numbers of items per subtest — wide format is not viable, because
-[`mvbind()`](https://github.com/yourorg/facet/reference/mvbind.md)
+[`brms::mvbind()`](https://paulbuerkner.com/brms/reference/mvbind.html)
 requires complete cases. You have two paths forward: (1) **stay in wide
-format with the `mom` estimator** by passing `unbalanced = TRUE` to
+format with the `aov` estimator** by passing `unbalanced = TRUE` to
 [`gstudy()`](https://github.com/yourorg/facet/reference/gstudy.md). Mom
 uses Henderson’s Method III, so pairwise complete cases are used for the
 correlation matrix; the per-dimension totals are preserved and surfaced
@@ -3496,12 +3484,12 @@ to [`dstudy()`](https://github.com/yourorg/facet/reference/dstudy.md)
 (with columns `dim`, `facet`, `n`) and facet `g` and `phi` coefficients
 are computed per-dimension with the correct divisor. (2) **reshape to
 long format with the `brms` estimator** and use
-[`bf()`](https://github.com/yourorg/facet/reference/bf.md) syntax. This
-also handles nesting and lets you model dimension-specific residual
-variances (`sigma ~ 0 + Subtest`). Use **wide format with `mom` +
-`unbalanced = TRUE`** when you want the simplest code path and accept
-Henderson-style estimation; use **long format with `brms`** when you
-need full Bayesian inference under missingness or non-Gaussian
+[`brms::bf()`](https://paulbuerkner.com/brms/reference/brmsformula.html)
+syntax. This also handles nesting and lets you model dimension-specific
+residual variances (`sigma ~ 0 + Subtest`). Use **wide format with
+`aov` + `unbalanced = TRUE`** when you want the simplest code path and
+accept Henderson-style estimation; use **long format with `brms`** when
+you need full Bayesian inference under missingness or non-Gaussian
 residuals.
 
 ### Value Added Ratio (VAR)
@@ -3666,7 +3654,7 @@ data <- do.call(rbind, lapply(seq_len(n_persons), function(p) {
 }))
 
 # Fit and run prmse
-g <- gstudy(mvbind(A, B, C) ~ (1 | person) + (1 | item), data = data, estimator = "aov")
+g <- gstudy(brms::mvbind(A, B, C) ~ (1 | person) + (1 | item), data = data, estimator = "aov")
 d <- dstudy(g, n = list(item = 10), weights = c(A = 1, B = 1, C = 1))
 result <- suppressWarnings(prmse(d))
 
@@ -3723,12 +3711,11 @@ example uses the rajaratnam dataset, which has three subtests:
 ``` r
 
 library(facet)
-library(brms)
 
 # Multivariate G-study with items nested within subtests
 # Note: This uses long-format specification with the ItemId column
 g_mv <- gstudy(
-  bf(Score ~ 0 + Subtest + (0 + Subtest | r | Person) + (0 + Subtest || ItemId),
+  brms::bf(Score ~ 0 + Subtest + (0 + Subtest | r | Person) + (0 + Subtest || ItemId),
      sigma ~ 0 + Subtest),
   data = rajaratnam,
   estimator = "brms",
@@ -3870,10 +3857,9 @@ long-format models:
 ``` r
 
 # Long-format specification
-library(brms)
 
 g_long <- gstudy(
-  bf(Score ~ 0 + Subtest + (0 + Subtest | r | Person) + (0 + Subtest || ItemId),
+  brms::bf(Score ~ 0 + Subtest + (0 + Subtest | r | Person) + (0 + Subtest || ItemId),
      sigma ~ 0 + Subtest),
   data = rajaratnam,
   estimator = "brms",
@@ -4172,7 +4158,7 @@ draws <- brms::as_draws_matrix(g_bayes$model)
 colnames(draws)
 
 # Compute custom summaries
-posterior::summarise_draws(draws)
+summarise_draws(draws)
 ```
 
 ### Handling Estimation Issues
@@ -4254,15 +4240,15 @@ component: (a) increase `iter` (try 8000+) and `warmup` (try 2000+); (b)
 check for model misspecification — a missing interaction, a wrongly
 crossed/nested term, or an unusual data pattern; (c) consider manually
 specifying the
-[`bf()`](https://github.com/yourorg/facet/reference/bf.md) formula with
-`bf(y ~ ..., sigma ~ ...)` to control parameterization. If Bulk_ESS \<
-400: try the same fixes, plus `thin = 2` to reduce autocorrelation in
-the chains. If only one component has poor diagnostics (a common pattern
-when the component is small or near zero), the variance estimate may
-still be approximately correct, but the credible interval is unreliable;
-in that case, re-run with stronger priors that keep the component away
-from the boundary (e.g., `exponential(1)` instead of the default
-Student-t).
+[`brms::bf()`](https://paulbuerkner.com/brms/reference/brmsformula.html)
+formula with `brms::bf(y ~ ..., sigma ~ ...)` to control
+parameterization. If Bulk_ESS \< 400: try the same fixes, plus
+`thin = 2` to reduce autocorrelation in the chains. If only one
+component has poor diagnostics (a common pattern when the component is
+small or near zero), the variance estimate may still be approximately
+correct, but the credible interval is unreliable; in that case, re-run
+with stronger priors that keep the component away from the boundary
+(e.g., `exponential(1)` instead of the default Student-t).
 
 ### Complete Workflow Example
 
@@ -4746,7 +4732,7 @@ For data with outliers, use robust likelihood:
 
 # Student-t likelihood for robustness
 g_robust <- gstudy(
-  bf(Score ~ (1 | Person) + (1 | Task),
+  brms::bf(Score ~ (1 | Person) + (1 | Task),
      family = student()),
   data = brennan,
   estimator = "brms",
@@ -5043,17 +5029,16 @@ g_reml$variance_components$var
 
 ``` r
 
-library(brms)
 
 # a) Custom prior encoding prior information
 # "Moderate" variance with SD around 1.0 suggests half-Cauchy(0, 1)
 # or exponential(1) for the SD
 custom_prior <- c(
-  set_prior("cauchy(0, 1)", class = "sd", group = "Person"),
-  set_prior("cauchy(0, 2)", class = "sd", group = "Task"),
-  set_prior("cauchy(0, 2)", class = "sd", group = "Rater"),
-  set_prior("cauchy(0, 2)", class = "sd", group = "Person:Task"),
-  set_prior("cauchy(0, 2)", class = "sigma")
+  brms::set_prior("cauchy(0, 1)", class = "sd", group = "Person"),
+  brms::set_prior("cauchy(0, 2)", class = "sd", group = "Task"),
+  brms::set_prior("cauchy(0, 2)", class = "sd", group = "Rater"),
+  brms::set_prior("cauchy(0, 2)", class = "sd", group = "Person:Task"),
+  brms::set_prior("cauchy(0, 2)", class = "sigma")
 )
 
 # b) Fit with custom priors
@@ -5073,7 +5058,7 @@ g_custom$variance_components$estimate
 # c) Sensitivity analysis
 scales <- c(0.5, 1, 2, 5)
 results <- lapply(scales, function(s) {
-  prior_s <- set_prior(paste0("cauchy(0, ", s, ")"), class = "sd")
+  prior_s <- brms::set_prior(paste0("cauchy(0, ", s, ")"), class = "sd")
   g_s <- gstudy(
     Score ~ (1 | Person) + (1 | Task),
     data = brennan,
@@ -5145,7 +5130,7 @@ data(rajaratnam)
 
 # a) Multivariate G-study
 g_mv_ex4 <- gstudy(
-  bf(Score ~ 0 + Subtest +
+  brms::bf(Score ~ 0 + Subtest +
          (0 + Subtest | r | Person) +
          (0 + Subtest || ItemId)),
   sigma ~ 0 + Subtest,
@@ -5185,9 +5170,9 @@ prmse(d_mv_ex4)
 ``` r
 
 # a) Three prior specifications
-prior_weak <- set_prior("cauchy(0, 5)", class = "sd")
-prior_mod <- set_prior("cauchy(0, 1)", class = "sd")
-prior_strong <- set_prior("exponential(2)", class = "sd")
+prior_weak <- brms::set_prior("cauchy(0, 5)", class = "sd")
+prior_mod <- brms::set_prior("cauchy(0, 1)", class = "sd")
+prior_strong <- brms::set_prior("exponential(2)", class = "sd")
 
 g_weak <- gstudy(Score ~ (1 | Person) + (1 | Task) + (1 | Rater) +
                  (1 | Person:Task),
@@ -5295,9 +5280,9 @@ The posterior becomes much closer to a Gaussian, and HMC samples it
 efficiently. brms automatically uses non-centered parameterization when
 the data suggest it is needed (small variance components, near-singular
 fits); you can force it manually by setting
-`bf(y ~ ..., autoscale = FALSE)` or by specifying the model in a form
-that separates location and scale. The diagnostic to watch for: if you
-see divergent transitions in `brms` output (printed as “divergent
+`brms::bf(y ~ ..., autoscale = FALSE)` or by specifying the model in a
+form that separates location and scale. The diagnostic to watch for: if
+you see divergent transitions in `brms` output (printed as “divergent
 transitions after warmup”), it usually indicates that the centered
 parameterization is the wrong choice and non-centered would help.
 

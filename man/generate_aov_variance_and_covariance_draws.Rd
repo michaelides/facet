@@ -2,7 +2,7 @@
 % Please edit documentation in R/viable.R
 \name{generate_aov_variance_and_covariance_draws}
 \alias{generate_aov_variance_and_covariance_draws}
-\title{Generate Variance and Covariance Draws from mom Point Estimates}
+\title{Generate Variance and Covariance Draws from aov Point Estimates}
 \usage{
 generate_aov_variance_and_covariance_draws(gstudy_obj, n_draws = 1000)
 }

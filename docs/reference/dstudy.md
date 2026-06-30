@@ -386,8 +386,22 @@ g_brms <- gstudy(Score ~ (1 | Person) + (1 | Task) + (1 | Rater) +
   data = brennan, estimator = "brms",
   iter = 2000, cores = 4, refresh = 1000)
 #> Compiling Stan program...
+#> Trying to compile a simple C file
+#> Running /Library/Frameworks/R.framework/Resources/bin/R CMD SHLIB foo.c
+#> using C compiler: ‘Apple clang version 21.0.0 (clang-2100.1.1.101)’
+#> using SDK: ‘MacOSX26.5.sdk’
+#> clang -arch arm64 -I"/Library/Frameworks/R.framework/Resources/include" -DNDEBUG   -I"/Users/afp18axu/Library/R/arm64/4.6/library/Rcpp/include/"  -I"/Users/afp18axu/Library/R/arm64/4.6/library/RcppEigen/include/"  -I"/Users/afp18axu/Library/R/arm64/4.6/library/RcppEigen/include/unsupported"  -I"/Users/afp18axu/Library/R/arm64/4.6/library/BH/include" -I"/Users/afp18axu/Library/R/arm64/4.6/library/StanHeaders/include/src/"  -I"/Users/afp18axu/Library/R/arm64/4.6/library/StanHeaders/include/"  -I"/Users/afp18axu/Library/R/arm64/4.6/library/RcppParallel/include/"  -I"/Users/afp18axu/Library/R/arm64/4.6/library/rstan/include" -DEIGEN_NO_DEBUG  -DBOOST_DISABLE_ASSERTS  -DBOOST_PENDING_INTEGER_LOG2_HPP  -DSTAN_THREADS  -DUSE_STANC3 -DSTRICT_R_HEADERS  -DBOOST_PHOENIX_NO_VARIADIC_EXPRESSION  -D_HAS_AUTO_PTR_ETC=0  -include '/Users/afp18axu/Library/R/arm64/4.6/library/StanHeaders/include/stan/math/prim/fun/Eigen.hpp'  -D_REENTRANT -DRCPP_PARALLEL_USE_TBB=1   -I/opt/R/arm64/include    -fPIC  -falign-functions=64 -Wall -g -O2  -c foo.c -o foo.o
+#> In file included from <built-in>:1:
+#> In file included from /Users/afp18axu/Library/R/arm64/4.6/library/StanHeaders/include/stan/math/prim/fun/Eigen.hpp:22:
+#> In file included from /Users/afp18axu/Library/R/arm64/4.6/library/RcppEigen/include/Eigen/Dense:1:
+#> In file included from /Users/afp18axu/Library/R/arm64/4.6/library/RcppEigen/include/Eigen/Core:19:
+#> /Users/afp18axu/Library/R/arm64/4.6/library/RcppEigen/include/Eigen/src/Core/util/Macros.h:679:10: fatal error: 'cmath' file not found
+#>   679 | #include <cmath>
+#>       |          ^~~~~~~
+#> 1 error generated.
+#> make: *** [foo.o] Error 1
 #> Start sampling
-#> Warning: There were 41 divergent transitions after warmup. See
+#> Warning: There were 26 divergent transitions after warmup. See
 #> https://mc-stan.org/misc/warnings.html#divergent-transitions-after-warmup
 #> to find out why this is a problem and how to eliminate them.
 #> Warning: Examine the pairs() plot to diagnose sampling problems
@@ -413,17 +427,17 @@ print(d_ci)
 #> # A tibble: 5 × 6
 #>   component   dim   var_unscaled pct_unscaled var_scaled pct_scaled
 #>   <chr>       <chr>        <dbl>        <dbl>      <dbl>      <dbl>
-#> 1 Person      Score       0.7008       9.8138     0.7008    27.3927
-#> 2 Task        Score       2.2894      32.0599     0.7631    29.8292
-#> 3 Rater       Score       0.9516      13.3259     0.2379     9.299 
-#> 4 Person:Task Score       0.6805       9.5295     0.2268     8.8664
-#> 5 Residual    Score       2.5187      35.271      0.6297    24.6126
+#> 1 Person      Score       0.7135      10.2029     0.7135    28.3829
+#> 2 Task        Score       2.0808      29.755      0.6936    27.5913
+#> 3 Rater       Score       0.9975      14.2641     0.2494     9.9201
+#> 4 Person:Task Score       0.6844       9.7868     0.2281     9.0751
+#> 5 Residual    Score       2.5169      35.9912     0.6292    25.0305
 #> 
 #> Coefficients:
 #> # A tibble: 1 × 9
 #>     uni sigma2_delta sigma2_delta_abs     g   phi    g_LL  g_UL  phi_LL phi_UL
 #>   <dbl>        <dbl>            <dbl> <dbl> <dbl>   <dbl> <dbl>   <dbl>  <dbl>
-#> 1 0.701        0.857             1.86 0.369 0.267 0.00352 0.751 0.00186  0.660
+#> 1 0.713        0.857             1.80 0.372 0.267 0.00464 0.766 0.00246  0.665
 
 # Custom probability levels (90% credible interval)
 d_ci_90 <- dstudy(g_brms, n = list(Task = 3, Rater = 4),

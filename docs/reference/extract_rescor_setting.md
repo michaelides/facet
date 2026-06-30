@@ -1,8 +1,8 @@
 # Extract set_rescor Setting from Formula
 
-Parses the formula to detect if set_rescor() is specified and returns
-its value. Returns FALSE by default (no residual correlations) if not
-specified.
+Parses the formula to detect if brms::set_rescor() is specified and
+returns its value. Returns FALSE by default (no residual correlations)
+if not specified.
 
 ## Usage
 

@@ -153,7 +153,8 @@ proper multivariate normal distributions.
 ### Format Options
 
 - **Wide format**: Multiple outcome columns (`y1`, `y2`, ...) - suitable
-  for [`mvbind()`](https://github.com/yourorg/facet/reference/mvbind.md)
+  for
+  [`brms::mvbind()`](https://paulbuerkner.com/brms/reference/mvbind.html)
   syntax in
   [`gstudy()`](https://github.com/yourorg/facet/reference/gstudy.md)
 

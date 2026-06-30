@@ -1,7 +1,7 @@
 #' Posterior Coefficient Functions
 #'
 #' Functions for computing coefficients from posterior draws (Bayesian/aov).
-#' Used when gstudy estimator is 'brms' or 'mom'.
+#' Used when gstudy estimator is 'brms' or 'aov'.
 #' @name coefficients-posterior
 #' @keywords internal
 NULL
@@ -32,15 +32,11 @@ NULL
 #' @keywords internal
 calculate_coefficients_posterior <- function(gstudy_obj, n, object = NULL, universe = NULL, error = NULL,
                                              aggregation = NULL, residual_is = NULL,
-                                             is_sweep = FALSE, n_grid = NULL, n_provided = FALSE, use_scaled = TRUE,
-                                             cut_score = NULL, mu_y = NULL, ci = NULL, probs = c(0.025, 0.975),
-                                             weights = NULL, n_per_dim = NULL) {
-  if (!requireNamespace("brms", quietly = TRUE)) {
-    stop("Package 'brms' is required for posterior estimation.", call. = FALSE)
-  }
-
+                                              is_sweep = FALSE, n_grid = NULL, n_provided = FALSE, use_scaled = TRUE,
+                                              cut_score = NULL, mu_y = NULL, ci = NULL, probs = c(0.025, 0.975),
+                                              weights = NULL, n_per_dim = NULL) {
   # Extract posterior draws
-  draws <- brms::as_draws_matrix(gstudy_obj$model)
+  draws <- as_draws_matrix(gstudy_obj$model)
 
   # Get variance component names and their draws
   vc_draws <- extract_variance_draws(gstudy_obj, draws)
@@ -430,7 +426,7 @@ extract_sd_draws_multivariate <- function(draws, comp, dim, vc_dim, is_long_form
 
   for (param_name in param_candidates) {
     if (param_name %in% colnames(draws)) {
-      sd_draws <- posterior::extract_variable(draws, param_name)
+      sd_draws <- extract_variable(draws, param_name)
       if (comp == "Residual" && grepl("^b_sigma_", param_name)) {
         sd_draws <- exp(sd_draws)
       }
@@ -445,7 +441,7 @@ extract_sd_draws_multivariate <- function(draws, comp, dim, vc_dim, is_long_form
   }
   matching_params <- grep(paste0("^", base_pattern), colnames(draws), value = TRUE)
   if (length(matching_params) > 0) {
-    sd_draws <- posterior::extract_variable(draws, matching_params[1])
+    sd_draws <- extract_variable(draws, matching_params[1])
     return(sd_draws)
   }
 
@@ -456,7 +452,7 @@ extract_sd_draws_multivariate <- function(draws, comp, dim, vc_dim, is_long_form
   }
   matching_params_fallback <- grep(paste0("^", base_pattern_fallback), colnames(draws), value = TRUE)
   if (length(matching_params_fallback) > 0) {
-    sd_draws <- posterior::extract_variable(draws, matching_params_fallback[1])
+    sd_draws <- extract_variable(draws, matching_params_fallback[1])
     return(sd_draws)
   }
 
@@ -478,7 +474,7 @@ extract_sd_draws_univariate <- function(draws, comp, vc) {
   }
 
   if (param_name %in% colnames(draws)) {
-    sd_draws <- posterior::extract_variable(draws, param_name)
+    sd_draws <- extract_variable(draws, param_name)
     if (comp == "Residual" && startsWith(param_name, "b_sigma")) {
       sd_draws <- exp(sd_draws)
     }
@@ -486,7 +482,7 @@ extract_sd_draws_univariate <- function(draws, comp, vc) {
   }
 
   if (param_name_alt %in% colnames(draws)) {
-    sd_draws <- posterior::extract_variable(draws, param_name_alt)
+    sd_draws <- extract_variable(draws, param_name_alt)
     if (comp == "Residual" && startsWith(param_name_alt, "b_sigma")) {
       sd_draws <- exp(sd_draws)
     }
@@ -495,7 +491,7 @@ extract_sd_draws_univariate <- function(draws, comp, vc) {
 
   matching_params <- grep(matching_pattern, colnames(draws), value = TRUE)
   if (length(matching_params) > 0) {
-    sd_draws <- posterior::extract_variable(draws, matching_params[1])
+    sd_draws <- extract_variable(draws, matching_params[1])
     if (comp == "Residual" && startsWith(matching_params[1], "b_sigma")) {
       sd_draws <- exp(sd_draws)
     }
@@ -557,13 +553,17 @@ calculate_single_posterior <- function(vc_draws, n, object_spec, universe_spec,
     }
   }
 
-  # Calculate relative error variance (sigma2_delta)
-  sigma2_delta <- compute_relative_error_draws(scaled_draws, universe_spec,
-    error_spec, agg_facets, residual_is)
-
-  # Calculate absolute error variance (sigma2_delta_abs)
-  sigma2_delta_abs <- compute_absolute_error_draws(scaled_draws, universe_spec,
-    error_spec, agg_facets, residual_is)
+  # Calculate relative and absolute error variance from draws
+  cls <- classify_error_components(names(scaled_draws), universe_spec, error_spec, agg_facets)
+  sum_mask <- function(mask) {
+    out <- rep(0, n_draws)
+    for (comp in names(scaled_draws)[mask]) {
+      out <- out + scaled_draws[[comp]]
+    }
+    out
+  }
+  sigma2_delta <- sum_mask(cls$is_relative_error)
+  sigma2_delta_abs <- sum_mask(cls$is_absolute_error)
 
   # Calculate coefficients
   g <- uni / (uni + sigma2_delta)
@@ -658,7 +658,10 @@ scale_variance_draws <- function(vc_draws, n, object_spec, agg_facets,
   residual_is, gstudy_obj, n_provided = FALSE) {
   scaled_draws <- vc_draws
 
-  do_rescaling <- !is.null(agg_facets) || (n_provided && length(n) > 0)
+  # ponytail: scale whenever n is non-empty (mirrors calculate_divided_variance used
+  # by the aov/lme4 path). n_provided is retained for API stability but is a no-op
+  # gate — auto-derived n from gstudy_obj$facet_n must also scale.
+  do_rescaling <- length(n) > 0
 
   if (!do_rescaling) {
     return(scaled_draws)
@@ -739,103 +742,5 @@ scale_variance_draws <- function(vc_draws, n, object_spec, agg_facets,
   }
 
   scaled_draws
-}
-
-#' Compute Relative Error Variance from Draws
-#'
-#' @param scaled_draws Named list of scaled variance draws.
-#' @param universe_spec Character vector of universe components.
-#' @param error_spec Character vector of error components (or NULL).
-#' @param agg_facets Character vector of aggregation facets.
-#'
-#' @return Numeric vector of relative error variances.
-#'
-#' @keywords internal
-compute_relative_error_draws <- function(scaled_draws, universe_spec, error_spec,
-  agg_facets, residual_is = NULL) {
-  n_draws <- length(scaled_draws[[1]])
-
-  if (!is.null(error_spec)) {
-    result <- rep(0, n_draws)
-    for (comp in error_spec) {
-      if (comp %in% names(scaled_draws)) {
-        result <- result + scaled_draws[[comp]]
-      }
-    }
-    return(result)
-  }
-
-  result <- rep(0, n_draws)
-
-  for (comp in names(scaled_draws)) {
-    if (comp %in% universe_spec) {
-      next
-    }
-
-    if (comp == "Residual" || grepl("^Residual", comp)) {
-      result <- result + scaled_draws[[comp]]
-      next
-    }
-
-    comp_facets <- parse_component_facets(comp)
-    is_agg_main <- length(comp_facets) == 1 && comp_facets %in% agg_facets
-    if (is_agg_main) {
-      next
-    }
-
-    if (any(universe_spec %in% comp_facets)) {
-      result <- result + scaled_draws[[comp]]
-    }
-  }
-
-  result
-}
-
-#' Compute Absolute Error Variance from Draws
-#'
-#' @param scaled_draws Named list of scaled variance draws.
-#' @param universe_spec Character vector of universe components.
-#' @param error_spec Character vector of error components (or NULL).
-#' @param agg_facets Character vector of aggregation facets.
-#'
-#' @return Numeric vector of absolute error variances.
-#'
-#' @keywords internal
-compute_absolute_error_draws <- function(scaled_draws, universe_spec, error_spec,
-  agg_facets, residual_is = NULL) {
-  n_draws <- length(scaled_draws[[1]])
-
-  if (!is.null(error_spec)) {
-    result <- rep(0, n_draws)
-    for (comp in error_spec) {
-      if (comp %in% names(scaled_draws)) {
-        result <- result + scaled_draws[[comp]]
-      }
-    }
-    return(result)
-  }
-
-  result <- rep(0, n_draws)
-
-  for (comp in names(scaled_draws)) {
-    if (comp %in% universe_spec) {
-      next
-    }
-
-    if (comp == "Residual" || grepl("^Residual", comp)) {
-      result <- result + scaled_draws[[comp]]
-      next
-    }
-
-    comp_facets <- parse_component_facets(comp)
-    is_agg_main <- length(comp_facets) == 1 && comp_facets %in% agg_facets
-    if (is_agg_main) {
-      next
-    }
-
-    result <- result + scaled_draws[[comp]]
-  }
-
-  result
 }
 

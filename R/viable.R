@@ -1,6 +1,7 @@
 #' Recalculate VAR with Alternative Weights
 #'
 #' @keywords internal
+# NOTE: 3-D array indexing (n_draws × k × k) repeated 4 places; centralize when a second multivariate weight-optimization caller shows up.
 recalculate_var_with_weights <- function(dstudy_obj, weights, dims, ci, probs, n = NULL) {
 
   gstudy_obj <- dstudy_obj$gstudy
@@ -32,7 +33,7 @@ recalculate_var_with_weights <- function(dstudy_obj, weights, dims, ci, probs, n
 
   components <- unique(unlist(lapply(vc_draws, names)))
 
-  error_info <- identify_error_components_for_draws(
+  error_info <- classify_error_components(
     components = components,
     universe_spec = universe_spec,
     error_spec = error_spec
@@ -228,10 +229,7 @@ compute_scale_factors_for_viable <- function(components, n, universe_spec, objec
 extract_variance_draws_from_gstudy <- function(gstudy_obj, n_draws = 1000) {
 
   if (inherits(gstudy_obj$model, "brmsfit")) {
-    if (!requireNamespace("brms", quietly = TRUE)) {
-      stop("Package 'brms' is required for brms estimator.", call. = FALSE)
-    }
-    draws <- brms::as_draws_matrix(gstudy_obj$model)
+    draws <- as_draws_matrix(gstudy_obj$model)
     extract_variance_draws(gstudy_obj, draws)
   } else if (inherits(gstudy_obj$model, "aovfit")) {
     stop("aov estimator should use generate_aov_variance_and_covariance_draws() directly", call. = FALSE)
@@ -240,7 +238,7 @@ extract_variance_draws_from_gstudy <- function(gstudy_obj, n_draws = 1000) {
   }
 }
 
-#' Generate Variance and Covariance Draws from mom Point Estimates
+#' Generate Variance and Covariance Draws from aov Point Estimates
 #'
 #' Uses variance estimates and SEs to generate normal pseudo-posterior draws,
 #' and converts correlation draws to covariance draws.
@@ -256,7 +254,7 @@ generate_aov_variance_and_covariance_draws <- function(gstudy_obj, n_draws = 100
   correlations <- model$correlations
 
   if (is.null(dimensions) || length(dimensions) == 0) {
-    stop("mom gstudy must have dimensions for weight optimization", call. = FALSE)
+    stop("aov gstudy must have dimensions for weight optimization", call. = FALSE)
   }
 
   components <- unique(vc$component)

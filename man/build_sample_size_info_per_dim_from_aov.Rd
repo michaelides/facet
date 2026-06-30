@@ -2,7 +2,7 @@
 % Please edit documentation in R/sample-sizes.R
 \name{build_sample_size_info_per_dim_from_aov}
 \alias{build_sample_size_info_per_dim_from_aov}
-\title{Build Per-Dimension Sample Size Info from a mom Unbalanced Fit}
+\title{Build Per-Dimension Sample Size Info from a aov Unbalanced Fit}
 \usage{
 build_sample_size_info_per_dim_from_aov(aov_model)
 }

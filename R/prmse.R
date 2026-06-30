@@ -282,13 +282,14 @@
 #' # Multivariate model with brms estimator (credible intervals available)
 #' library(brms)
 #' g_mv <- gstudy(
-#'   bf(Score ~ 0 + Subtest + (0 + Subtest | r | Person)),
+#'   brms::bf(Score ~ 0 + Subtest + (0 + Subtest | r | Person)),
 #'   data = data, estimator = "brms",
 #'   iter = 2000, cores = 4, refresh = 1000
 #' )
 #' d_mv <- dstudy(g_mv, n = list(Person = 5))
 #' prmse(d_mv, ci = "prmse") # Returns point estimates with credible intervals
 #' }
+# NOTE: experimental — package warns "API will change" on every call. Do not wrap.
 prmse <- function(dstudy_obj,
   include_composite = FALSE,
   include_profile = TRUE,

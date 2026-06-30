@@ -10,9 +10,6 @@ defined in the gstudy/mgstudy, or a user-specified universe.
 ``` r
 latent(x, universe = NULL, ...)
 
-# Default S3 method
-latent(x, universe = NULL, ...)
-
 # S3 method for class 'gstudy'
 latent(x, universe = NULL, ...)
 

@@ -1,4 +1,4 @@
-# Generate Variance and Covariance Draws from mom Point Estimates
+# Generate Variance and Covariance Draws from aov Point Estimates
 
 Uses variance estimates and SEs to generate normal pseudo-posterior
 draws, and converts correlation draws to covariance draws.

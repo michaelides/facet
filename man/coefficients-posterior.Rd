@@ -5,6 +5,6 @@
 \title{Posterior Coefficient Functions}
 \description{
 Functions for computing coefficients from posterior draws (Bayesian/aov).
-Used when gstudy estimator is 'brms' or 'mom'.
+Used when gstudy estimator is 'brms' or 'aov'.
 }
 \keyword{internal}

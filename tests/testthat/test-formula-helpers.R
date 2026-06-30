@@ -308,14 +308,14 @@ test_that("is_long_format_multivariate returns FALSE for non-brms formulas", {
 
 test_that("is_long_format_multivariate returns FALSE for wide-format multivariate", {
   skip_if_not_installed("brms")
-  formula <- brms::mvbind(score1, score2) ~ (1|Person)
+  formula <- mvbind(score1, score2) ~ (1|Person)
   result <- is_long_format_multivariate(formula)
   expect_false(result$is_long)
 })
 
 test_that("is_long_format_multivariate detects sigma auxiliary formula", {
   skip_if_not_installed("brms")
-  formula <- brms::bf(Score ~ 0 + Subtest + (0+Subtest|Person), sigma ~ 0 + Subtest)
+  formula <- bf(Score ~ 0 + Subtest + (0+Subtest|Person), sigma ~ 0 + Subtest)
   result <- is_long_format_multivariate(formula)
   expect_true(result$is_long)
   expect_equal(result$dimension_var, "Subtest")
@@ -323,7 +323,7 @@ test_that("is_long_format_multivariate detects sigma auxiliary formula", {
 
 test_that("is_long_format_multivariate requires dimension var in random effects", {
   skip_if_not_installed("brms")
-  formula <- brms::bf(Score ~ (1|Person), sigma ~ 1)
+  formula <- bf(Score ~ (1|Person), sigma ~ 1)
   result <- is_long_format_multivariate(formula)
   expect_false(result$is_long)
 })
@@ -364,7 +364,7 @@ test_that("validate_interaction_levels does not error for non-lme4 estimators", 
   )
   f <- score ~ (1 | person) + (1 | item) + (1 | person:item)
   expect_silent(validate_interaction_levels(f, data, "brms"))
-  expect_silent(validate_interaction_levels(f, data, "mom"))
+  expect_silent(validate_interaction_levels(f, data, "aov"))
 })
 
 test_that("validate_interaction_levels provides helpful error message", {
@@ -425,7 +425,7 @@ test_that("check_multivariate_balance returns balanced for no missing values", {
     rater = factor(rep(1:5, each = 20))
   )
   
-  formula <- brms::mvbind(y1, y2) ~ (1 | person) + (1 | rater)
+  formula <- mvbind(y1, y2) ~ (1 | person) + (1 | rater)
   result <- check_multivariate_balance(formula, test_data, FALSE)
   
   expect_true(result$is_balanced)
@@ -448,7 +448,7 @@ test_that("check_multivariate_balance detects genuine missing values with consis
   # Add missing values that don't affect facet levels
   test_data$y1[c(1, 50)] <- NA
   
-  formula <- brms::mvbind(y1, y2) ~ (1 | person) + (1 | rater)
+  formula <- mvbind(y1, y2) ~ (1 | person) + (1 | rater)
   result <- check_multivariate_balance(formula, test_data, FALSE)
   
   expect_true(result$is_balanced)
@@ -473,7 +473,7 @@ test_that("check_multivariate_balance detects unbalanced design with different l
   # Make y1 missing for ALL observations of person 1 (5 rows)
   test_data$y1[test_data$person == "1"] <- NA
   
-  formula <- brms::mvbind(y1, y2) ~ (1 | person) + (1 | rater)
+  formula <- mvbind(y1, y2) ~ (1 | person) + (1 | rater)
   result <- check_multivariate_balance(formula, test_data, FALSE)
   
   expect_false(result$is_balanced)
@@ -494,7 +494,7 @@ test_that("check_multivariate_balance returns balanced for long-format", {
     rater = factor(rep(1:5, each = 20))
   )
   
-  formula <- brms::mvbind(y1, y2) ~ (1 | person) + (1 | rater)
+  formula <- mvbind(y1, y2) ~ (1 | person) + (1 | rater)
   result <- check_multivariate_balance(formula, test_data, is_long_format = TRUE)
   
   expect_true(result$is_balanced)
@@ -530,7 +530,7 @@ test_that("check_multivariate_balance counts observations correctly", {
   # Add 10 missing values
   test_data$y1[1:10] <- NA
   
-  formula <- brms::mvbind(y1, y2) ~ (1 | person) + (1 | rater)
+  formula <- mvbind(y1, y2) ~ (1 | person) + (1 | rater)
   result <- check_multivariate_balance(formula, test_data, FALSE)
   
   expect_equal(result$n_original, 100)
@@ -548,7 +548,7 @@ test_that("check_multivariate_balance extracts dimensions correctly", {
     person = factor(rep(1:10, 5))
   )
   
-  formula <- brms::mvbind(score1, score2, score3) ~ (1 | person)
+  formula <- mvbind(score1, score2, score3) ~ (1 | person)
   result <- check_multivariate_balance(formula, test_data, FALSE)
   
   expect_equal(sort(result$dimensions), c("score1", "score2", "score3"))
@@ -564,7 +564,7 @@ test_that("check_multivariate_balance facet_levels_per_dim has correct structure
     rater = factor(rep(1:5, each = 20))
   )
   
-  formula <- brms::mvbind(y1, y2) ~ (1 | person) + (1 | rater)
+  formula <- mvbind(y1, y2) ~ (1 | person) + (1 | rater)
   result <- check_multivariate_balance(formula, test_data, FALSE)
   
   expect_true(is.list(result$facet_levels_per_dim))
@@ -587,7 +587,7 @@ test_that("check_multivariate_balance handles multiple facets with different lev
   # Make y1 missing for all of person 1 and rater 1
   test_data$y1[test_data$person == "1" | test_data$rater == "1"] <- NA
   
-  formula <- brms::mvbind(y1, y2) ~ (1 | person) + (1 | rater)
+  formula <- mvbind(y1, y2) ~ (1 | person) + (1 | rater)
   result <- check_multivariate_balance(formula, test_data, FALSE)
   
   expect_false(result$is_balanced)
@@ -609,7 +609,7 @@ test_that("check_multivariate_balance info message has correct format", {
   
   test_data$y1[1:5] <- NA
   
-  formula <- brms::mvbind(y1, y2) ~ (1 | person) + (1 | rater)
+  formula <- mvbind(y1, y2) ~ (1 | person) + (1 | rater)
   result <- check_multivariate_balance(formula, test_data, FALSE)
   
   expect_true(grepl("Original observations: 100", result$info_message))
@@ -630,7 +630,7 @@ test_that("check_multivariate_balance warning message has correct format", {
   
   test_data$y1[test_data$person == "1"] <- NA
   
-  formula <- brms::mvbind(y1, y2) ~ (1 | person) + (1 | rater)
+  formula <- mvbind(y1, y2) ~ (1 | person) + (1 | rater)
   result <- check_multivariate_balance(formula, test_data, FALSE)
   
   expect_true(grepl("Unbalanced multivariate design", result$warning_message))
@@ -653,8 +653,8 @@ test_that("check_multivariate_balance works with mvbrmsformula and set_rescor", 
   # Make test1 missing for items 3 and 4
   test_data$test1[test_data$item %in% c("3", "4")] <- NA
   
-  formula <- brms::bf(brms::mvbind(test1, test2, test3) ~ (1 | person) + (1 | item)) + 
-    brms::set_rescor(FALSE)
+  formula <- bf(mvbind(test1, test2, test3) ~ (1 | person) + (1 | item)) + 
+    set_rescor(FALSE)
   result <- check_multivariate_balance(formula, test_data, FALSE)
   
   expect_equal(sort(result$dimensions), c("test1", "test2", "test3"))
@@ -666,7 +666,7 @@ test_that("check_multivariate_balance works with mvbrmsformula and set_rescor", 
 test_that("extract_response_names works with mvbrmsformula objects", {
   skip_if_not_installed("brms")
   
-  formula <- brms::bf(brms::mvbind(y1, y2, y3) ~ (1 | person)) + brms::set_rescor(TRUE)
+  formula <- bf(mvbind(y1, y2, y3) ~ (1 | person)) + set_rescor(TRUE)
   result <- extract_response_names(formula)
   
   expect_equal(sort(result), c("y1", "y2", "y3"))

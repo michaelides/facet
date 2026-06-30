@@ -26,9 +26,12 @@
 ^site$
 ^figure$
 ^ai_plans$
+^docs$
+^docs-ai$
+^vignettes/.*_(cache|files)$
 
 # OS / editor / tool state
 ^\.Rhistory$
 ^AGENTS\.md$
-^facet_.*\.tar\.gz$
+^facet_.*\.(tar\.gz|tgz)$
 ^.*\.RData$

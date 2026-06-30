@@ -191,64 +191,6 @@ test_that("simulate_gtheory_data produces reproducible results with seed", {
   expect_equal(data1$y, data2$y)
 })
 
-test_that("simulate_gtheory_legacy creates univariate data", {
-  data <- simulate_gtheory_legacy(
-    n_p = 100,
-    n_i = 20,
-    sd_res = 1,
-    sd_p = 1,
-    sd_i = 0.5,
-    seed = 606
-  )
-
-  expect_s3_class(data, "data.frame")
-  expect_equal(nrow(data), 2000)
-  expect_true("p" %in% names(data))
-  expect_true("i" %in% names(data))
-  expect_true("y" %in% names(data))
-})
-
-test_that("simulate_gtheory_legacy creates multivariate data", {
-  data <- simulate_gtheory_legacy(
-    n_p = 50,
-    n_i = 10,
-    n_d = 5,
-    n_l = 10,
-    multivariate = TRUE,
-    n_dims = 2,
-    seed = 707
-  )
-
-  expect_s3_class(data, "data.frame")
-  expect_true("y1" %in% names(data))
-  expect_true("y2" %in% names(data))
-})
-
-test_that("simulate_gtheory_legacy matches makedata structure", {
-  data <- simulate_gtheory_legacy(
-    n_p = 200,
-    n_i = 25,
-    n_d = 5,
-    n_l = 20,
-    sd_res = 1,
-    sd_p = 1,
-    sd_i = 0.5,
-    sd_d = 0.3,
-    sd_l = 0.5,
-    sd_pd = 0.3,
-    sd_li = 0.3,
-    sd_ld = 0.3,
-    seed = 808
-  )
-
-  expect_s3_class(data, "data.frame")
-  expect_equal(nrow(data), 5000)
-  expect_equal(length(unique(data$p)), 200)
-  expect_equal(length(unique(data$i)), 25)
-  expect_equal(length(unique(data$d)), 5)
-  expect_equal(length(unique(data$l)), 20)
-})
-
 test_that("simulate_gtheory_data works with nested designs", {
   nested_cor <- list(item = "person")
 

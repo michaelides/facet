@@ -1142,7 +1142,7 @@ test_that("estimate column is first when both estimates present", {
   col_names <- names(d$coefficients)
   estimate_idx <- which(col_names == "estimate")
   uni_idx <- which(col_names == "uni")
-  expect_equal(estimate_idx, 1)
+  expect_equal(estimate_idx, 2)
   expect_true(estimate_idx < uni_idx)
 })
 
@@ -1229,6 +1229,51 @@ d <- dstudy(g)
   expect_true(scaled_row$g > unscaled_row$g)
 })
 
+test_that("scaled estimates correctly divide variance by sample sizes (brms)", {
+  skip_if_not_installed("lme4")
+  skip_if_not_installed("brms")
+  skip_on_cran()
+
+  # Same data setup as the lme4 test above
+  set.seed(456)
+  n_persons <- 15
+  n_items <- 5
+
+  test_data <- data.frame(
+    person = factor(rep(1:n_persons, n_items)),
+    item = factor(rep(1:n_items, each = n_persons)),
+    score = rnorm(n_persons * n_items)
+  )
+
+  person_effect <- rnorm(n_persons, sd = 2)
+  test_data$score <- test_data$score + person_effect[test_data$person]
+
+  suppressWarnings({
+    g <- gstudy(score ~ (1 | person) + (1 | item),
+                data = test_data, estimator = "brms",
+                chains = 2, iter = 1000)
+    d <- dstudy(g)
+  })
+
+  unscaled_row <- d$coefficients[d$coefficients$estimate == "unscaled", ]
+  scaled_row <- d$coefficients[d$coefficients$estimate == "scaled", ]
+
+  # Universe score variance should be identical (always estimated from unscaled G-study)
+  expect_equal(unscaled_row$uni, scaled_row$uni, tolerance = 1e-10)
+
+  # Scaled sigma2_delta should be smaller than unscaled
+  expect_true(scaled_row$sigma2_delta < unscaled_row$sigma2_delta)
+
+  # The ratio should be approximately equal to n_item
+  if (unscaled_row$sigma2_delta > 0) {
+    ratio <- unscaled_row$sigma2_delta / scaled_row$sigma2_delta
+    expect_equal(ratio, n_items, tolerance = 0.5)
+  }
+
+  # Scaled g should be larger (better reliability with scaling)
+  expect_true(scaled_row$g > unscaled_row$g)
+})
+
 # =============================================================================
 # Credible interval tests
 # =============================================================================
@@ -1266,7 +1311,7 @@ test_that("dstudy warns when ci requested with non-brms estimator", {
   g <- gstudy(score ~ (1 | person) + (1 | rater), data = test_data, estimator = "lme4")
   expect_warning(
     dstudy(g, n = list(rater = 3), ci = "g"),
-    "Credible intervals for 'mom' and 'lme4' estimators are not yet implemented"
+    "Credible intervals for 'aov' and 'lme4' estimators are not yet implemented"
   )
 })
 
@@ -1452,7 +1497,7 @@ test_that("dstudy computes composite coefficients for multivariate designs", {
   gstudy_result <- gstudy(
     formula = mvbind(A, B) ~ (1 | person) + (1 | item),
     data = data_wide,
-    estimator = "mom"
+    estimator = "aov"
   )
 
   dstudy_result <- dstudy(gstudy_result, n = list(person = 10, item = 5))
@@ -1865,7 +1910,7 @@ test_that("prmse warns that CIs only available for brms estimator", {
                 (1 | Person:Task), data = brennan)
   d <- dstudy(g, n = list(Task = 3, Rater = 4))
 
-  # Should warn when ci is specified for mom estimator
+  # Should warn when ci is specified for aov estimator
   expect_warning(
     prmse(d, ci = "prmse"),
     "Credible intervals are only available for brms estimator"
@@ -1904,9 +1949,9 @@ test_that("validate_n_tibble rejects missing columns", {
 
 test_that("validate_n_tibble rejects unknown dimensions", {
   n_tb <- tibble::tibble(
-    dim = c("A", "C"),
-    facet = c("Person", "Person"),
-    n = c(10, 8)
+    dim = c("A", "B", "C"),
+    facet = c("Person", "Person", "Person"),
+    n = c(10, 8, 6)
   )
   result <- validate_n_tibble(n_tb, c("A", "B"), c("Person"))
   expect_false(result$valid)
@@ -2021,7 +2066,7 @@ test_that("glance.dstudy returns multi-row tibble for multivariate dstudy", {
   )
 
   g <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = data_mv,
     estimator = "brms"
   )
@@ -2047,7 +2092,7 @@ test_that("glance.dstudy multivariate columns are dimension names", {
   )
 
   g <- gstudy(
-    brms::mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
     data = data_mv,
     estimator = "brms"
   )

@@ -1,6 +1,6 @@
 #' Estimation Issue Detection Functions
 #'
-#' Functions to detect estimation issues from different estimators (lme4, mom, brms)
+#' Functions to detect estimation issues from different estimators (lme4, aov, brms)
 #' and issue appropriate warnings in dstudy.
 #'
 #' @name estimation-warnings
@@ -133,23 +133,21 @@ detect_brms_issues <- function(model, vc = NULL) {
     }
   }
 
-  # Check treedepth exceeded using brms::check_hmc_diagnostics
-  if (requireNamespace("brms", quietly = TRUE)) {
-    tryCatch(
-      {
-        diag <- brms::check_hmc_diagnostics(model)
-        if (!is.null(diag) && !is.null(diag$max_treedepth)) {
-          treedepth_count <- sum(diag$max_treedepth)
-          if (treedepth_count > 0) {
-            issues$treedepth_exceeded <- TRUE
-            issues$treedepth_count <- treedepth_count
-          }
+  # Check treedepth exceeded using check_hmc_diagnostics
+  tryCatch(
+    {
+      diag <- check_hmc_diagnostics(model)
+      if (!is.null(diag) && !is.null(diag$max_treedepth)) {
+        treedepth_count <- sum(diag$max_treedepth)
+        if (treedepth_count > 0) {
+          issues$treedepth_exceeded <- TRUE
+          issues$treedepth_count <- treedepth_count
         }
-      },
-      error = function(e) {
-        # Silently ignore errors in diagnostic checking
-      })
-  }
+      }
+    },
+    error = function(e) {
+      # Silently ignore errors in diagnostic checking
+    })
 
   issues
 }

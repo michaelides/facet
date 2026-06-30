@@ -73,7 +73,7 @@
 #' ## Format Options
 #'
 #' - **Wide format**: Multiple outcome columns (`y1`, `y2`, ...) - suitable for
-#'   `mvbind()` syntax in `gstudy()`
+#'   `brms::mvbind()` syntax in `gstudy()`
 #' - **Long format**: Single outcome column with dimension indicator - suitable for
 #'   brms long-format models like `score ~ 0 + dimension + (0+dimension|facet)`
 #'
@@ -619,118 +619,4 @@ generate_correlated_effects <- function(n, cor_matrix, sds) {
   Y <- Z %*% chol_decomp
 
   Y
-}
-
-#' Simulate Data with Individual SD Parameters (Legacy Style)
-#'
-#' A convenience wrapper that uses individual `sd_*` parameters similar to
-#' the `makedata()` function style. Useful for complex designs with many
-#' variance components.
-#'
-#' @param n_p Number of persons
-#' @param n_i Number of items
-#' @param n_d Number of domains (optional)
-#' @param n_l Number of levels (optional)
-#' @param sd_res Residual standard deviation
-#' @param sd_p Person standard deviation
-#' @param sd_i Item standard deviation
-#' @param sd_d Domain standard deviation
-#' @param sd_l Level standard deviation
-#' @param sd_pd Person-by-domain interaction SD
-#' @param sd_li Level-by-item interaction SD
-#' @param sd_ld Level-by-domain interaction SD
-#' @param multivariate Logical. If TRUE, generates multivariate data
-#' @param n_dims Number of dimensions for multivariate data
-#' @param seed Random seed
-#'
-#' @return A data frame with simulated data
-#'
-#' @examples
-#' # Simulate data similar to the original makedata() example
-#' data <- simulate_gtheory_legacy(
-#'   n_p = 200, n_i = 25, n_d = 5, n_l = 20,
-#'   sd_res = 1, sd_p = 1, sd_i = .5, sd_d = .3, sd_l = .5,
-#'   sd_pd = .3, sd_li = .3, sd_ld = .3
-#' )
-#'
-#' @export
-simulate_gtheory_legacy <- function(
-  n_p = 200,
-  n_i = 25,
-  n_d = 5,
-  n_l = 20,
-  sd_res = 1,
-  sd_p = 1,
-  sd_i = 0.5,
-  sd_d = 0.3,
-  sd_l = 0.5,
-  sd_pd = 0.3,
-  sd_li = 0.3,
-  sd_ld = 0.3,
-  multivariate = FALSE,
-  n_dims = 2,
-  seed = NULL
-) {
-  if (!is.null(seed)) {
-    set.seed(seed)
-  }
-
-  n_res <- n_p * n_i
-
-  p <- paste0("p", rep(1:n_p, n_i))
-  i <- paste0("i", rep(1:n_i, each = n_p))
-  d <- paste0("d", rep(1:n_d, each = n_res / n_d))
-  l <- rep(paste0("l", rep(1:n_l, each = n_p / n_l)), n_i)
-
-  p_factor <- factor(p, levels = unique(p))
-  i_factor <- factor(i, levels = unique(i))
-  d_factor <- factor(d, levels = unique(d))
-  l_factor <- factor(l, levels = unique(l))
-
-  if (!multivariate) {
-    y <- rnorm(n_res, 0, sd_res)
-
-    y <- y + rnorm(nlevels(p_factor), 0, sd_p)[p_factor]
-    y <- y + rnorm(nlevels(i_factor), 0, sd_i)[i_factor]
-    y <- y + rnorm(nlevels(d_factor), 0, sd_d)[d_factor]
-    y <- y + rnorm(nlevels(l_factor), 0, sd_l)[l_factor]
-
-    pd_factor <- interaction(p, d, drop = TRUE)
-    y <- y + rnorm(nlevels(pd_factor), 0, sd_pd)[pd_factor]
-
-    li_factor <- interaction(l, i, drop = TRUE)
-    y <- y + rnorm(nlevels(li_factor), 0, sd_li)[li_factor]
-
-    ld_factor <- interaction(l, d, drop = TRUE)
-    y <- y + rnorm(nlevels(ld_factor), 0, sd_ld)[ld_factor]
-
-    data.frame(p = p, i = i, d = d, l = l, y = y)
-  } else {
-    y_matrix <- matrix(0, nrow = n_res, ncol = n_dims)
-
-    residual_cor <- diag(n_dims)
-    y_matrix <- y_matrix + generate_correlated_effects(n_res, residual_cor, rep(sd_res, n_dims))
-
-    y_matrix <- y_matrix + generate_correlated_effects(nlevels(p_factor), diag(n_dims), rep(sd_p, n_dims))[p_factor, ]
-
-    y_matrix <- y_matrix + generate_correlated_effects(nlevels(i_factor), diag(n_dims), rep(sd_i, n_dims))[i_factor, ]
-
-    y_matrix <- y_matrix + generate_correlated_effects(nlevels(d_factor), diag(n_dims), rep(sd_d, n_dims))[d_factor, ]
-
-    y_matrix <- y_matrix + generate_correlated_effects(nlevels(l_factor), diag(n_dims), rep(sd_l, n_dims))[l_factor, ]
-
-    pd_factor <- interaction(p, d, drop = TRUE)
-    y_matrix <- y_matrix + generate_correlated_effects(nlevels(pd_factor), diag(n_dims), rep(sd_pd, n_dims))[pd_factor, ]
-
-    li_factor <- interaction(l, i, drop = TRUE)
-    y_matrix <- y_matrix + generate_correlated_effects(nlevels(li_factor), diag(n_dims), rep(sd_li, n_dims))[li_factor, ]
-
-    ld_factor <- interaction(l, d, drop = TRUE)
-    y_matrix <- y_matrix + generate_correlated_effects(nlevels(ld_factor), diag(n_dims), rep(sd_ld, n_dims))[ld_factor, ]
-
-    colnames(y_matrix) <- paste0("y", seq_len(n_dims))
-
-    result <- data.frame(p = p, i = i, d = d, l = l)
-    cbind(result, as.data.frame(y_matrix))
-  }
 }

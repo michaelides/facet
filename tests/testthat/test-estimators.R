@@ -34,15 +34,6 @@ test_that("select_estimator errors for invalid estimator choice", {
   expect_error(select_estimator(f, "invalid"), "should be one of")
 })
 
-test_that("select_estimator errors when no estimator available", {
-  # This test would require mocking, so we skip it
-  # Instead, test that it works when lme4 is available
-  skip_if_not_installed("lme4")
-  f <- score ~ (1 | person)
-  result <- select_estimator(f, "auto")
-  expect_true(result %in% c("lme4", "brms"))
-})
-
 # =============================================================================
 # fit_lme4 tests
 # =============================================================================
@@ -74,16 +65,6 @@ test_that("fit_brms fits a simple model", {
   skip_if_not_installed("brms")
   skip_on_cran() # Skip on CRAN to avoid long-running tests
   f <- score ~ (1 | person) + (1 | rater)
-  model <- fit_brms(f, test_data, chains = 1, iter = 500, refresh = 0)
-  expect_s3_class(model, "brmsfit")
-})
-
-test_that("fit_brms sets default chains and iterations", {
-  skip_if_not_installed("brms")
-  skip_on_cran()
-  f <- score ~ (1 | person)
-  # Test that defaults are applied (chains = 4, iter = 2000)
-  # We can't easily test this without fitting, so just check it works
   model <- fit_brms(f, test_data, chains = 1, iter = 500, refresh = 0)
   expect_s3_class(model, "brmsfit")
 })
@@ -127,7 +108,7 @@ test_that("extract_vc_lme4 includes residual variance", {
 })
 
 # =============================================================================
-# ANOVA-based Estimation (mom) estimator tests
+# ANOVA-based Estimation (aov) estimator tests
 # =============================================================================
 
 test_that("select_estimator works for aov estimator", {
@@ -189,7 +170,7 @@ test_that("extract_vc_aov returns tibble with confidence intervals", {
   expect_true("pct" %in% names(vc))
 })
 
-test_that("extract_variance_components works with mom model", {
+test_that("extract_variance_components works with aov model", {
   set.seed(42)
   balanced_data <- data.frame(
     score = rnorm(100),
@@ -205,7 +186,7 @@ test_that("extract_variance_components works with mom model", {
   expect_true("var" %in% names(vc))
 })
 
-test_that("mom variance components sum to total variance", {
+test_that("aov variance components sum to total variance", {
   set.seed(42)
   balanced_data <- data.frame(
     score = rnorm(100),
@@ -394,9 +375,9 @@ test_that("variance components have consistent order across estimators", {
   g_mom <- gstudy(f, data = test_data, estimator = "aov")
 
   lme4_components <- g_lme4$variance_components$component
-  mom_components <- g_mom$variance_components$component
+  aov_components <- g_mom$variance_components$component
 
-  expect_equal(lme4_components, mom_components)
+  expect_equal(lme4_components, aov_components)
 })
 
 # =============================================================================
@@ -538,7 +519,7 @@ test_that("gstudy aov estimator on brennan produces no singular-model warning", 
   expect_no_warning(gstudy(f, data = brennan, estimator = "aov"))
 })
 
-test_that("gstudy mom on brennan gives Rater row with lme4-matching variance", {
+test_that("gstudy aov on brennan gives Rater row with lme4-matching variance", {
   skip_if_not_installed("lme4")
   data(brennan)
   library(lme4)
@@ -546,7 +527,7 @@ test_that("gstudy mom on brennan gives Rater row with lme4-matching variance", {
   f <- Score ~ (1 | Person) + (1 | Task) + (1 | Rater) + (1 | Person:Task)
 
   vc_mom <- gstudy(f, data = brennan, estimator = "aov")$variance_components
-  m_lme4 <- lmer(f, data = brennan, REML = FALSE)
+  m_lme4 <- lmer(f, data = brennan)
   vc_lme4 <- as.data.frame(VarCorr(m_lme4))[, c("grp", "vcov")]
 
   # Variance components have the user-supplied component name "Rater"
@@ -554,13 +535,13 @@ test_that("gstudy mom on brennan gives Rater row with lme4-matching variance", {
   expect_false("Rater:Task" %in% vc_mom$component)
   expect_false("Task:Rater" %in% vc_mom$component)
 
-  # The Rater row in the mom output should match lme4's Rater variance
+  # The Rater row in the aov output should match lme4's Rater variance
   rater_mom <- vc_mom$var[vc_mom$component == "Rater"]
   rater_lme4 <- vc_lme4$vcov[vc_lme4$grp == "Rater"]
   expect_equal(rater_mom, rater_lme4, tolerance = 1e-3)
 })
 
-test_that("gstudy mom on brennan is invariant to the explicit nested form", {
+test_that("gstudy aov on brennan is invariant to the explicit nested form", {
   data(brennan)
   f_unnested <- Score ~ (1 | Person) + (1 | Task) + (1 | Rater) + (1 | Person:Task)
   f_nested <- Score ~ (1 | Person) + (1 | Task) + (1 | Rater:Task) + (1 | Person:Task)

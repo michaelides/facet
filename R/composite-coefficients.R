@@ -6,7 +6,6 @@
 #' @keywords internal
 #' @importFrom magrittr %>%
 #' @importFrom tidyr pivot_wider
-#' @importFrom tidyselect all_of
 NULL
 
 #' Build Variance-Covariance Matrix for a Component
@@ -548,14 +547,16 @@ compute_composite_error_variance <- function(vc, dimensions, weights, correlatio
     error_components <- error_spec
   } else {
     if (error_type == "relative") {
-      error_components <- vc$component[
+      # Multivariate vc has one row per (component, dim); dedupe by component name
+      # so we don't double-count per-dim entries.
+      error_components <- unique(vc$component[
         sapply(vc$component, function(comp) {
           if (comp == "Residual") return(TRUE)
           if (comp %in% universe_spec) return(FALSE)
           facets <- parse_component_facets(comp)
           any(universe_spec %in% facets)
         })
-      ]
+      ])
     } else {
       error_components <- setdiff(components, universe_spec)
     }
@@ -613,7 +614,7 @@ calculate_composite_coefficients_from_draws <- function(vc_draws, cov_draws,
   n_draws <- length(vc_draws[[1]][[1]])
   components <- unique(unlist(lapply(vc_draws, names)))
 
-  error_info <- identify_error_components_for_draws(components, universe_spec, error_spec, agg_facets)
+  error_info <- classify_error_components(components, universe_spec, error_spec, agg_facets)
 
   composite_variance_draws <- list()
   for (comp in components) {

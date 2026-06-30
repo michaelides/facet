@@ -198,27 +198,26 @@ summary(g_nested)
 
 ## ----eval=FALSE---------------------------------------------------------------
 # # View default priors for a model
-# library(brms)
-# default_prior(Score ~ (1 | Person) + (1 | Task) + (1 | Rater) +
+# brms::default_prior(Score ~ (1 | Person) + (1 | Task) + (1 | Rater) +
 #                 (1 | Person:Task),
 #               data = brennan)
 # 
 # # Define custom priors
 # my_prior <- c(
 #   # Person variance: half-Cauchy with scale 1
-#   set_prior("cauchy(0, 1)", class = "sd", group = "Person"),
+#   brms::set_prior("cauchy(0, 1)", class = "sd", group = "Person"),
 # 
 #   # Task variance: exponential with rate 1
-#   set_prior("exponential(1)", class = "sd", group = "Task"),
+#   brms::set_prior("exponential(1)", class = "sd", group = "Task"),
 # 
 #   # Rater variance: exponential with rate 0.5 (more spread)
-#   set_prior("exponential(0.5)", class = "sd", group = "Rater"),
+#   brms::set_prior("exponential(0.5)", class = "sd", group = "Rater"),
 # 
 #   # Person:Task interaction: exponential with rate 1
-#   set_prior("exponential(1)", class = "sd", group = "Person:Task"),
+#   brms::set_prior("exponential(1)", class = "sd", group = "Person:Task"),
 # 
 #   # Residual: half-Cauchy with scale 1
-#   set_prior("cauchy(0, 1)", class = "sigma")
+#   brms::set_prior("cauchy(0, 1)", class = "sigma")
 # )
 # 
 # g_custom <- gstudy(
@@ -232,7 +231,7 @@ summary(g_nested)
 
 ## ----eval=FALSE---------------------------------------------------------------
 # # Weakly informative prior
-# prior_weak <- set_prior("cauchy(0, 5)", class = "sd")
+# prior_weak <- brms::set_prior("cauchy(0, 5)", class = "sd")
 # g_weak <- gstudy(
 #   Score ~ (1 | Person) + (1 | Task),
 #   data = brennan,
@@ -242,7 +241,7 @@ summary(g_nested)
 # )
 # 
 # # More informative prior
-# prior_info <- set_prior("exponential(1)", class = "sd")
+# prior_info <- brms::set_prior("exponential(1)", class = "sd")
 # g_info <- gstudy(
 #   Score ~ (1 | Person) + (1 | Task),
 #   data = brennan,
@@ -257,7 +256,7 @@ summary(g_nested)
 
 ## ----eval=TRUE----------------------------------------------------------------
 # Fit two models with contrasting priors
-prior_weak_run <- set_prior("cauchy(0, 5)", class = "sd")
+prior_weak_run <- brms::set_prior("cauchy(0, 5)", class = "sd")
 g_weak_run <- gstudy(
   Score ~ (1 | Person) + (1 | Task),
   data = brennan,
@@ -266,7 +265,7 @@ g_weak_run <- gstudy(
   chains = 2, iter = 2000, warmup = 500, seed = 123, cores = 4, refresh = 1000
 )
 
-prior_info_run <- set_prior("exponential(1)", class = "sd")
+prior_info_run <- brms::set_prior("exponential(1)", class = "sd")
 g_info_run <- gstudy(
   Score ~ (1 | Person) + (1 | Task),
   data = brennan,
@@ -285,7 +284,6 @@ bind_rows(
 
 ## ----eval=FALSE---------------------------------------------------------------
 # # Extract and check diagnostics
-# library(posterior)
 # 
 # # View Rhat values (should be near 1.0)
 # g_bayes$variance_components %>%
@@ -302,7 +300,6 @@ bind_rows(
 # plot(g_bayes, type = "variance")
 
 ## ----eval=FALSE---------------------------------------------------------------
-# library(posterior)
 # 
 # # Extract draws matrix
 # draws <- as_draws_matrix(g_bayes$model)
@@ -321,9 +318,9 @@ bind_rows(
 # # Different credible interval levels
 # g_bayes$variance_components %>%
 #   dplyr::mutate(
-#     q50 = posterior::quantile2(draws[, "sd_Person__Intercept"], probs = 0.5),
-#     q90_lower = posterior::quantile2(draws[, "sd_Person__Intercept"], probs = 0.05),
-#     q90_upper = posterior::quantile2(draws[, "sd_Person__Intercept"], probs = 0.95)
+#     q50 = quantile2(draws[, "sd_Person__Intercept"], probs = 0.5),
+#     q90_lower = quantile2(draws[, "sd_Person__Intercept"], probs = 0.05),
+#     q90_upper = quantile2(draws[, "sd_Person__Intercept"], probs = 0.95)
 #   )
 
 ## ----eval=FALSE---------------------------------------------------------------
@@ -523,7 +520,7 @@ summary(d_agg)
 # 
 # # Multivariate G-study
 # g_mv <- gstudy(
-#   mvbind(Task1, Task2, Task3) ~ (1 | Person) + (1 | Rater),
+#   brms::mvbind(Task1, Task2, Task3) ~ (1 | Person) + (1 | Rater),
 #   data = crossed_wide,
 #   estimator = "brms",
 #   iter = 2000, cores = 4, refresh = 1000
@@ -551,7 +548,7 @@ summary(d_agg)
 ## ----eval=FALSE---------------------------------------------------------------
 # # Multivariate G-study on the fully crossed synthetic data
 # g_mv <- gstudy(
-#   mvbind(Task1, Task2, Task3) ~ (1 | Person) + (1 | Rater),
+#   brms::mvbind(Task1, Task2, Task3) ~ (1 | Person) + (1 | Rater),
 #   data = crossed_wide,
 #   estimator = "brms",
 #   iter = 2000, cores = 4, refresh = 1000
@@ -604,7 +601,7 @@ summary(d_agg)
 # 
 # # Multivariate G-study
 # g_mv_wide <- gstudy(
-#   mvbind(Task1, Task2, Task3) ~ (1 | Person) + (1 | Rater),
+#   brms::mvbind(Task1, Task2, Task3) ~ (1 | Person) + (1 | Rater),
 #   data = crossed_wide,
 #   estimator = "brms",
 #   iter = 2000, cores = 4, refresh = 1000
@@ -622,7 +619,7 @@ summary(d_agg)
 # 
 # # Multivariate G-study with long format
 # g_mv_long <- gstudy(
-#   bf(Score ~ 0 + Subtest +
+#   brms::bf(Score ~ 0 + Subtest +
 #          (0 + Subtest | r | Person) +
 #          (0 + Subtest || ItemId)),
 #   sigma ~ 0 + Subtest,
@@ -668,12 +665,12 @@ summary(d_agg)
 # 
 # # Long format on a multivariate variable: each row is a (person, task) score
 # # and the multivariate response is built from the columns of crossed_data.
-# # (The brms bf() syntax is more complex; see Multivariate G-Study section
+# # (The brms brms::bf() syntax is more complex; see Multivariate G-Study section
 # # for the full multivariate model.)
 # 
 # # Wide-format G-study (default for multivariate)
 # g_wide_run <- gstudy(
-#   mvbind(Task1, Task2, Task3) ~ (1 | Person) + (1 | Rater),
+#   brms::mvbind(Task1, Task2, Task3) ~ (1 | Person) + (1 | Rater),
 #   data = crossed_wide,
 #   estimator = "brms",
 #   chains = 2, iter = 2000, warmup = 500, seed = 123, cores = 4, refresh = 1000
@@ -710,7 +707,7 @@ summary(d_agg)
 # }))
 # 
 # # Fit and run prmse
-# g <- gstudy(mvbind(A, B, C) ~ (1 | person) + (1 | item), data = data, estimator = "aov")
+# g <- gstudy(brms::mvbind(A, B, C) ~ (1 | person) + (1 | item), data = data, estimator = "aov")
 # d <- dstudy(g, n = list(item = 10), weights = c(A = 1, B = 1, C = 1))
 # result <- suppressWarnings(prmse(d))
 # 
@@ -742,12 +739,11 @@ summary(d_agg)
 
 ## ----eval=FALSE---------------------------------------------------------------
 # library(facet)
-# library(brms)
 # 
 # # Multivariate G-study with items nested within subtests
 # # Note: This uses long-format specification with the ItemId column
 # g_mv <- gstudy(
-#   bf(Score ~ 0 + Subtest + (0 + Subtest | r | Person) + (0 + Subtest || ItemId),
+#   brms::bf(Score ~ 0 + Subtest + (0 + Subtest | r | Person) + (0 + Subtest || ItemId),
 #      sigma ~ 0 + Subtest),
 #   data = rajaratnam,
 #   estimator = "brms",
@@ -797,10 +793,9 @@ summary(d_agg)
 
 ## ----eval=FALSE---------------------------------------------------------------
 # # Long-format specification
-# library(brms)
 # 
 # g_long <- gstudy(
-#   bf(Score ~ 0 + Subtest + (0 + Subtest | r | Person) + (0 + Subtest || ItemId),
+#   brms::bf(Score ~ 0 + Subtest + (0 + Subtest | r | Person) + (0 + Subtest || ItemId),
 #      sigma ~ 0 + Subtest),
 #   data = rajaratnam,
 #   estimator = "brms",
@@ -888,7 +883,7 @@ VarCorr(g)
 # colnames(draws)
 # 
 # # Compute custom summaries
-# posterior::summarise_draws(draws)
+# summarise_draws(draws)
 
 ## -----------------------------------------------------------------------------
 # Check for warnings
@@ -1096,7 +1091,7 @@ cat("Alternative (5 tasks, 2 raters/task): G =", d_3f$coefficients$g, "\n")
 ## ----eval=FALSE---------------------------------------------------------------
 # # Student-t likelihood for robustness
 # g_robust <- gstudy(
-#   bf(Score ~ (1 | Person) + (1 | Task),
+#   brms::bf(Score ~ (1 | Person) + (1 | Task),
 #      family = student()),
 #   data = brennan,
 #   estimator = "brms",
@@ -1162,17 +1157,16 @@ cat("Alternative (5 tasks, 2 raters/task): G =", d_3f$coefficients$g, "\n")
 # g_reml$variance_components$var
 
 ## ----eval=FALSE---------------------------------------------------------------
-# library(brms)
 # 
 # # a) Custom prior encoding prior information
 # # "Moderate" variance with SD around 1.0 suggests half-Cauchy(0, 1)
 # # or exponential(1) for the SD
 # custom_prior <- c(
-#   set_prior("cauchy(0, 1)", class = "sd", group = "Person"),
-#   set_prior("cauchy(0, 2)", class = "sd", group = "Task"),
-#   set_prior("cauchy(0, 2)", class = "sd", group = "Rater"),
-#   set_prior("cauchy(0, 2)", class = "sd", group = "Person:Task"),
-#   set_prior("cauchy(0, 2)", class = "sigma")
+#   brms::set_prior("cauchy(0, 1)", class = "sd", group = "Person"),
+#   brms::set_prior("cauchy(0, 2)", class = "sd", group = "Task"),
+#   brms::set_prior("cauchy(0, 2)", class = "sd", group = "Rater"),
+#   brms::set_prior("cauchy(0, 2)", class = "sd", group = "Person:Task"),
+#   brms::set_prior("cauchy(0, 2)", class = "sigma")
 # )
 # 
 # # b) Fit with custom priors
@@ -1192,7 +1186,7 @@ cat("Alternative (5 tasks, 2 raters/task): G =", d_3f$coefficients$g, "\n")
 # # c) Sensitivity analysis
 # scales <- c(0.5, 1, 2, 5)
 # results <- lapply(scales, function(s) {
-#   prior_s <- set_prior(paste0("cauchy(0, ", s, ")"), class = "sd")
+#   prior_s <- brms::set_prior(paste0("cauchy(0, ", s, ")"), class = "sd")
 #   g_s <- gstudy(
 #     Score ~ (1 | Person) + (1 | Task),
 #     data = brennan,
@@ -1236,7 +1230,7 @@ cat("Alternative (5 tasks, 2 raters/task): G =", d_3f$coefficients$g, "\n")
 # 
 # # a) Multivariate G-study
 # g_mv_ex4 <- gstudy(
-#   bf(Score ~ 0 + Subtest +
+#   brms::bf(Score ~ 0 + Subtest +
 #          (0 + Subtest | r | Person) +
 #          (0 + Subtest || ItemId)),
 #   sigma ~ 0 + Subtest,
@@ -1264,9 +1258,9 @@ cat("Alternative (5 tasks, 2 raters/task): G =", d_3f$coefficients$g, "\n")
 
 ## ----eval=FALSE---------------------------------------------------------------
 # # a) Three prior specifications
-# prior_weak <- set_prior("cauchy(0, 5)", class = "sd")
-# prior_mod <- set_prior("cauchy(0, 1)", class = "sd")
-# prior_strong <- set_prior("exponential(2)", class = "sd")
+# prior_weak <- brms::set_prior("cauchy(0, 5)", class = "sd")
+# prior_mod <- brms::set_prior("cauchy(0, 1)", class = "sd")
+# prior_strong <- brms::set_prior("exponential(2)", class = "sd")
 # 
 # g_weak <- gstudy(Score ~ (1 | Person) + (1 | Task) + (1 | Rater) +
 #                  (1 | Person:Task),

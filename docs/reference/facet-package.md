@@ -14,6 +14,12 @@ analyses using variance component models. It supports multiple
 estimators including lme4 for frequentist analyses and brms for Bayesian
 analyses.
 
+brms and posterior are in `Depends`, so both are attached automatically
+by [`library(facet)`](https://rdrr.io/r/base/library.html); there is no
+need to call [`library(brms)`](https://github.com/paul-buerkner/brms) or
+[`library(posterior)`](https://mc-stan.org/posterior/) separately when
+using the brms estimator or working with posterior draws.
+
 Key functions:
 
 - [`gstudy()`](https://github.com/yourorg/facet/reference/gstudy.md):

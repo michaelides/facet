@@ -4,6 +4,11 @@
 #' using variance component models. It supports multiple estimators including lme4
 #' for frequentist analyses and brms for Bayesian analyses.
 #'
+#' brms and posterior are in `Depends`, so both are attached automatically by
+#' `library(facet)`; there is no need to call `library(brms)` or
+#' `library(posterior)` separately when using the brms estimator or working
+#' with posterior draws.
+#'
 #' Key functions:
 #' - [gstudy()]: Conduct a G-study to estimate variance components
 #' - [dstudy()]: Conduct a D-study to compute reliability coefficients
@@ -14,7 +19,6 @@
 #'
 #' @importFrom lme4 lmer
 #' @importFrom reformulas findbars
-#' @importFrom brms brm bf mvbind set_rescor set_prior default_prior prior prior_ prior_string empty_prior
 #' @importFrom tibble tibble as_tibble
 #' @importFrom dplyr filter mutate select bind_rows case_when any_of arrange bind_cols c_across desc everything group_by relocate rowwise slice ungroup
 #' @importFrom magrittr %>%

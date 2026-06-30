@@ -22,7 +22,7 @@ fit_brms(formula, data, prior = NULL, ...)
 - prior:
 
   A brmsprior object or list of priors as created by
-  [`set_prior()`](https://github.com/yourorg/facet/reference/set_prior.md)
+  [`brms::set_prior()`](https://paulbuerkner.com/brms/reference/set_prior.html)
   or related functions. If NULL, default priors are used.
 
 - ...:
