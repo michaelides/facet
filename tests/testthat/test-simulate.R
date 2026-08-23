@@ -295,3 +295,39 @@ test_that("prefix parameter affects level names", {
 
   expect_true(all(grepl("^P", levels(data$person))))
 })
+
+test_that("prefix is applied exactly once (BUG-4 regression)", {
+  # Crossed design: levels must be P1..P10 / I1..I5, not PP1.. / II1..
+  crossed <- simulate_gtheory_data(
+    facets = list(person = 10, item = 5),
+    vc = list(person = 1, item = 0.5),
+    prefix = "P",
+    seed = 1516
+  )
+  expect_setequal(levels(crossed$person), paste0("P", seq_len(10)))
+  expect_setequal(levels(crossed$item), paste0("P", seq_len(5)))
+
+  # Nested design: rater nested in person, prefix must still be applied once
+  nested <- simulate_gtheory_data(
+    facets = list(person = 4, rater = 3, item = 2),
+    vc = list(person = 1, `person:rater` = 0.5, item = 0.3,
+              `person:item` = 0.2, residual = 0.5),
+    nested = list(rater = "person"),
+    prefix = "X",
+    seed = 1517
+  )
+  expect_setequal(levels(nested$person), paste0("X", seq_len(4)))
+  # Nested facet levels are numbered within each nesting unit (raters 1..3 per person)
+  expect_setequal(levels(nested$rater), paste0("X", seq_len(3)))
+  expect_setequal(levels(nested$item), paste0("X", seq_len(2)))
+
+  # prefix = NA behaves like no prefix (plain numeric labels)
+  na_pref <- simulate_gtheory_data(
+    facets = list(person = 3, item = 2),
+    vc = list(person = 1, item = 0.5),
+    prefix = NA,
+    seed = 1518
+  )
+  expect_setequal(levels(na_pref$person), as.character(seq_len(3)))
+  expect_false(any(grepl("NA", levels(na_pref$person))))
+})

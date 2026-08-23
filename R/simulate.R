@@ -294,6 +294,9 @@ validate_correlation_matrix <- function(cor_matrix, n_dims, param_name) {
 #' @return Data frame with facet columns
 #' @keywords internal
 generate_design_structure <- function(facets, nested = NULL, prefix = "") {
+  # Treat NA prefix like "" so paste0(prefix, ...) below does not produce NA labels
+  if (length(prefix) != 1 || is.na(prefix) || is.null(prefix)) prefix <- ""
+
   facet_names <- names(facets)
   facet_levels <- unlist(facets)
 
@@ -342,12 +345,6 @@ generate_design_structure <- function(facets, nested = NULL, prefix = "") {
   }
 
   design$row_id <- NULL
-
-  for (facet_name in facet_names) {
-    if (!is.na(prefix) && prefix != "") {
-      design[[facet_name]] <- paste0(prefix, design[[facet_name]])
-    }
-  }
 
   design
 }
