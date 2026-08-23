@@ -425,15 +425,17 @@ calculate_composite_variance_draws <- function(vc_draws, cov_draws, weights, sca
         cov_list <- cov_draws$random_effect[[comp]]
       }
 
-      if (!is.null(cov_list)) {
-        for (pair_name in names(cov_list)) {
-          dims_pair <- strsplit(pair_name, "_")[[1]]
-          if (length(dims_pair) == 2 && all(dims_pair %in% dimensions)) {
-            idx1 <- match(dims_pair[1], dimensions)
-            idx2 <- match(dims_pair[2], dimensions)
-            cov_val <- cov_list[[pair_name]][draw_idx] / scale_factor
-            sigma_mat[idx1, idx2] <- cov_val
-            sigma_mat[idx2, idx1] <- cov_val
+      if (!is.null(cov_list) && n_dim > 1) {
+        # Resolve each unordered pair once via the robust resolver (handles
+        # key ordering and "_" inside dimension names)
+        for (a in seq_len(n_dim - 1)) {
+          for (b in seq(a + 1, n_dim)) {
+            pair_draws <- resolve_cov_draws(cov_list, dimensions[a], dimensions[b])
+            if (!is.null(pair_draws)) {
+              cov_val <- pair_draws[draw_idx] / scale_factor
+              sigma_mat[a, b] <- cov_val
+              sigma_mat[b, a] <- cov_val
+            }
           }
         }
       }
@@ -709,13 +711,15 @@ calculate_composite_coefficients_from_draws <- function(vc_draws, cov_draws,
 
           # Determine covariance list for off-diagonal elements
           cov_list <- NULL
+          cov_val <- NULL
           if (i != j) {
-            pair_name <- paste0(pmin(d1, d2), "_", pmax(d1, d2))
             if (comp == "Residual" || grepl("^Residual", comp)) {
               cov_list <- cov_draws$residual
             } else if (!is.null(cov_draws$random_effect) && comp %in% names(cov_draws$random_effect)) {
               cov_list <- cov_draws$random_effect[[comp]]
             }
+            # Resolve regardless of key ordering or "_" in dimension names
+            cov_val <- resolve_cov_draws(cov_list, d1, d2)
           }
 
           # Universe components: UNSCALED (G-study variance)
@@ -723,11 +727,7 @@ calculate_composite_coefficients_from_draws <- function(vc_draws, cov_draws,
             val_uni <- if (i == j) {
               if (!is.null(vc_draws[[d1]][[comp]])) vc_draws[[d1]][[comp]] else numeric(n_draws)
             } else {
-              if (!is.null(cov_list) && pair_name %in% names(cov_list)) {
-                cov_list[[pair_name]]
-              } else {
-                numeric(n_draws)
-              }
+              if (!is.null(cov_val)) cov_val else numeric(n_draws)
             }
             uni_cov_draws[, i, j] <- uni_cov_draws[, i, j] + val_uni
           }
@@ -736,11 +736,7 @@ calculate_composite_coefficients_from_draws <- function(vc_draws, cov_draws,
           val_obs <- if (i == j) {
             if (!is.null(vc_draws[[d1]][[comp]])) vc_draws[[d1]][[comp]] / sf else numeric(n_draws)
           } else {
-            if (!is.null(cov_list) && pair_name %in% names(cov_list)) {
-              cov_list[[pair_name]] / sf
-            } else {
-              numeric(n_draws)
-            }
+            if (!is.null(cov_val)) cov_val / sf else numeric(n_draws)
           }
 
           if (error_info$is_relative_error[which(components == comp)] || comp %in% universe_spec) {

@@ -130,3 +130,38 @@ compute_residual_divisor <- function(residual_is, n, object_spec) {
 
   divisor
 }
+
+#' Resolve Covariance Draws for a Dimension Pair
+#
+#' Covariance draws produced by \code{extract_covariance_draws()} are stored
+#' in named lists keyed by strings of the form "<dimA>_<dimB>". The key order
+#' follows the dimension vector (not alphabetical), and the "_" delimiter can
+#' also occur inside dimension names themselves. This resolver finds the
+#' correct entry for the pair (d1, d2) regardless of key ordering or
+#' underscores inside dimension names.
+#
+#' @param cov_list Named list of covariance draw vectors, or NULL.
+#' @param d1,d2 Dimension names.
+#' @return The matching draw vector, or NULL if not found.
+#
+#' @keywords internal
+resolve_cov_draws <- function(cov_list, d1, d2) {
+  if (is.null(cov_list) || length(cov_list) == 0) return(NULL)
+
+  # Fast path: exact match in either ordering
+  for (key in c(paste0(d1, "_", d2), paste0(d2, "_", d1))) {
+    if (key %in% names(cov_list)) return(cov_list[[key]])
+  }
+
+  # Fallback: match known dimension names as full prefix/suffix
+  # (handles dimension names that themselves contain "_")
+  p1 <- paste0(d1, "_"); s1 <- paste0("_", d1)
+  p2 <- paste0(d2, "_"); s2 <- paste0("_", d2)
+  for (key in names(cov_list)) {
+    ok <- (startsWith(key, p1) && endsWith(key, s2)) ||
+          (startsWith(key, p2) && endsWith(key, s1))
+    if (ok) return(cov_list[[key]])
+  }
+
+  NULL
+}

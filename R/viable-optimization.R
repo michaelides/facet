@@ -109,14 +109,15 @@ extract_variance_matrices <- function(dstudy_obj, use_posterior_mean = TRUE) {
           }
 
           if (!is.null(cov_list)) {
-            for (pair_name in names(cov_list)) {
-              dims_pair <- strsplit(pair_name, "_")[[1]]
-              if (length(dims_pair) == 2 && all(dims_pair %in% dimensions)) {
-                idx1 <- match(dims_pair[1], dimensions)
-                idx2 <- match(dims_pair[2], dimensions)
-                cov_mean <- mean(cov_list[[pair_name]], na.rm = TRUE) / scale_factors[[comp]]
-                Sigma_tau[idx1, idx2] <- Sigma_tau[idx1, idx2] + cov_mean
-                Sigma_tau[idx2, idx1] <- Sigma_tau[idx2, idx1] + cov_mean
+            n_dims <- length(dimensions)
+            for (a in seq_len(n_dims - 1)) {
+              for (b in seq(a + 1, n_dims)) {
+                pair_draws <- resolve_cov_draws(cov_list, dimensions[a], dimensions[b])
+                if (!is.null(pair_draws)) {
+                  cov_mean <- mean(pair_draws, na.rm = TRUE) / scale_factors[[comp]]
+                  Sigma_tau[a, b] <- Sigma_tau[a, b] + cov_mean
+                  Sigma_tau[b, a] <- Sigma_tau[b, a] + cov_mean
+                }
               }
             }
           }
