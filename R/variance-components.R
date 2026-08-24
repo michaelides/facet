@@ -98,7 +98,8 @@ extract_vc_lme4 <- function(model, ci_method = "none", conf_level = 0.95,
       {
         ci_args <- list(
           object = model,
-          method = ci_method
+          method = ci_method,
+          level = conf_level
         )
 
         if (ci_method == "boot") {
@@ -275,7 +276,8 @@ extract_vc_brms <- function(model, conf_level = 0.95, formula = NULL) {
           type = type,
           random_summary = random_summary,
           spec_pars = spec_pars,
-          is_mv = TRUE
+          is_mv = TRUE,
+          conf_level = conf_level
         )
         if (!is.null(result)) {
           if (grp != "residual__" && grp != normalized_grp) {
@@ -292,7 +294,8 @@ extract_vc_brms <- function(model, conf_level = 0.95, formula = NULL) {
         type = type,
         random_summary = random_summary,
         spec_pars = spec_pars,
-        is_mv = FALSE
+        is_mv = FALSE,
+        conf_level = conf_level
       )
       if (!is.null(result)) {
         if (grp != "residual__" && grp != normalized_grp) {
@@ -365,7 +368,9 @@ extract_vc_brms <- function(model, conf_level = 0.95, formula = NULL) {
 }
 
 extract_single_variance_from_draws <- function(draws, grp, resp, type,
-                                               random_summary, spec_pars, is_mv) {
+                                               random_summary, spec_pars, is_mv,
+                                               conf_level = 0.95) {
+  probs <- c((1 - conf_level) / 2, 1 - (1 - conf_level) / 2)
   if (grp == "residual__") {
     if (is_mv && resp != "response") {
       param_name <- paste0("sigma_", resp)
@@ -432,8 +437,8 @@ extract_single_variance_from_draws <- function(draws, grp, resp, type,
   var_draws <- sd_draws^2
 
   estimate <- mean(var_draws)
-  lower <- as.numeric(quantile(var_draws, 0.025))
-  upper <- as.numeric(quantile(var_draws, 0.975))
+  lower <- as.numeric(quantile(var_draws, probs[1]))
+  upper <- as.numeric(quantile(var_draws, probs[2]))
   se <- sd(var_draws)
   sd_mean <- mean(sd_draws)
 
@@ -976,7 +981,8 @@ extract_correlations_brms <- function(model) {
 #'   \item{random_effect_cov_matrix}{Named list of matrices for random effect covariances}
 #'
 #' @keywords internal
-extract_covariances_brms <- function(model) {
+extract_covariances_brms <- function(model, conf_level = 0.95) {
+  probs <- c((1 - conf_level) / 2, 1 - (1 - conf_level) / 2)
   draws <- as_draws_matrix(model)
   model_summary <- suppressWarnings(summary(model))
   random_summary <- model_summary$random
@@ -1025,8 +1031,8 @@ extract_covariances_brms <- function(model) {
 
         estimate <- mean(cov_draws, na.rm = TRUE)
         se <- sd(cov_draws, na.rm = TRUE)
-        lower <- quantile(cov_draws, 0.025, na.rm = TRUE)
-        upper <- quantile(cov_draws, 0.975, na.rm = TRUE)
+        lower <- quantile(cov_draws, probs[1], na.rm = TRUE)
+        upper <- quantile(cov_draws, probs[2], na.rm = TRUE)
 
         rhat_val <- NA_real_
         bulk_ess_val <- NA_real_
@@ -1674,7 +1680,8 @@ extract_vc_brms_long_format <- function(model, conf_level = 0.95, formula = NULL
         random_summary = random_summary,
         spec_pars = spec_pars,
         is_mv = TRUE,
-        is_log_link = FALSE
+        is_log_link = FALSE,
+        conf_level = conf_level
       )
 
       if (!is.null(result)) {
@@ -1693,7 +1700,8 @@ extract_vc_brms_long_format <- function(model, conf_level = 0.95, formula = NULL
       random_summary = random_summary,
       spec_pars = spec_pars,
       is_mv = TRUE,
-      is_log_link = is_log_link
+      is_log_link = is_log_link,
+      conf_level = conf_level
     )
 
     if (!is.null(result)) {
@@ -1768,7 +1776,9 @@ detect_sigma_log_link <- function(model) {
 #' @keywords internal
 extract_single_variance_from_draws_long_format <- function(draws, grp, resp, type,
                                                            random_summary, spec_pars, is_mv,
-                                                           is_log_link = FALSE) {
+                                                           is_log_link = FALSE,
+                                                           conf_level = 0.95) {
+  probs <- c((1 - conf_level) / 2, 1 - (1 - conf_level) / 2)
   if (grp == "residual__") {
     param_candidates <- c(
       paste0("sigma_", resp),
@@ -1822,8 +1832,8 @@ extract_single_variance_from_draws_long_format <- function(draws, grp, resp, typ
   var_draws <- sd_draws^2
 
   estimate <- mean(var_draws)
-  lower <- as.numeric(quantile(var_draws, 0.025))
-  upper <- as.numeric(quantile(var_draws, 0.975))
+  lower <- as.numeric(quantile(var_draws, probs[1]))
+  upper <- as.numeric(quantile(var_draws, probs[2]))
   se <- sd(var_draws)
   sd_mean <- mean(sd_draws)
 
@@ -1867,7 +1877,9 @@ extract_single_variance_from_draws_long_format <- function(draws, grp, resp, typ
   )
 }
 
-extract_correlations_brms_long_format <- function(model, dimension_var, data) {
+extract_correlations_brms_long_format <- function(model, dimension_var, data,
+                                                  conf_level = 0.95) {
+  probs <- c((1 - conf_level) / 2, 1 - (1 - conf_level) / 2)
   draws <- tryCatch(
     as_draws_matrix(model),
     error = function(e) NULL
@@ -1913,8 +1925,8 @@ extract_correlations_brms_long_format <- function(model, dimension_var, data) {
             dim2 = dim2,
             estimate = mean(cor_draws),
             se = sd(cor_draws),
-            lower = as.numeric(quantile(cor_draws, 0.025)),
-            upper = as.numeric(quantile(cor_draws, 0.975))
+            lower = as.numeric(quantile(cor_draws, probs[1])),
+            upper = as.numeric(quantile(cor_draws, probs[2]))
           ))
         )
       }
@@ -1964,7 +1976,9 @@ extract_correlations_brms_long_format <- function(model, dimension_var, data) {
 #'   - random_effect_cov_matrix: Named list of matrices for random effect covariances
 #'
 #' @keywords internal
-extract_covariances_brms_long_format <- function(model, dimension_var, data, vc = NULL) {
+extract_covariances_brms_long_format <- function(model, dimension_var, data, vc = NULL,
+                                                 conf_level = 0.95) {
+  probs <- c((1 - conf_level) / 2, 1 - (1 - conf_level) / 2)
   draws <- tryCatch(
     as_draws_matrix(model),
     error = function(e) NULL
@@ -2082,8 +2096,8 @@ extract_covariances_brms_long_format <- function(model, dimension_var, data, vc 
 
           estimate <- mean(cov_draws, na.rm = TRUE)
           se <- sd(cov_draws, na.rm = TRUE)
-          lower <- as.numeric(quantile(cov_draws, 0.025, na.rm = TRUE))
-          upper <- as.numeric(quantile(cov_draws, 0.975, na.rm = TRUE))
+          lower <- as.numeric(quantile(cov_draws, probs[1], na.rm = TRUE))
+          upper <- as.numeric(quantile(cov_draws, probs[2], na.rm = TRUE))
 
           residual_cov_rows[[length(residual_cov_rows) + 1]] <- tibble::tibble(
             dim1 = dim1,
@@ -2269,8 +2283,8 @@ extract_covariances_brms_long_format <- function(model, dimension_var, data, vc 
 
           estimate <- mean(cov_draws, na.rm = TRUE)
           se <- sd(cov_draws, na.rm = TRUE)
-          lower <- as.numeric(quantile(cov_draws, 0.025, na.rm = TRUE))
-          upper <- as.numeric(quantile(cov_draws, 0.975, na.rm = TRUE))
+          lower <- as.numeric(quantile(cov_draws, probs[1], na.rm = TRUE))
+          upper <- as.numeric(quantile(cov_draws, probs[2], na.rm = TRUE))
 
           cov_rows[[length(cov_rows) + 1]] <- tibble::tibble(
             dim1 = dim1,
