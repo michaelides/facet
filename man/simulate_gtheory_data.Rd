@@ -65,7 +65,16 @@ with dimensions matching \code{n_dims}. NULL (default) implies independent rando
 
 \item{nested}{A named list specifying nesting relationships. Names are nested
 facets, values are the facets they are nested within. For example,
-\code{list(item = "person")} means items are nested within persons.}
+\code{list(item = "person")} means items are nested within persons.
+
+Nested facet levels are numbered 1..n \emph{within} each nesting unit, so level
+\code{2} of a nested \code{item} means "the 2nd item of this person" and refers to a
+different item for each person. Consequently the \code{vc} entry for a nested
+facet is the variance of that facet \emph{within} its nesting facet: with
+\code{nested = list(item = "person")}, \code{vc[["item"]]} is sigma^2(i:p), and one
+independent effect is drawn for every (person, item) pair. All ancestors
+are included for deeper nesting. With a formula, \code{/} supplies nesting when
+\code{nested = NULL}; an explicit list (including \code{list()}) overrides that inference.}
 
 \item{seed}{Optional random seed for reproducibility.}
 

@@ -11,8 +11,10 @@
 /graphify-out
 /graphify-raw
 *.tar.gz
+*.tgz
 AGENTS.md
 .Rhistory
+Rplots.pdf
 
 # Build artifacts
 ..Rcheck/
@@ -33,6 +35,8 @@ Thumbs.db
 .openclaude/
 .kilo/
 .positai/
+.codegraph/
+.graphifyignore
 
 # Generated R data
 *.RData

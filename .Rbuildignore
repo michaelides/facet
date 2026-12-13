@@ -9,6 +9,10 @@
 ^\.kilo$
 ^\.DS_Store$
 ^\.worktrees$
+^\.graphifyignore$
+^\.codegraph$
+^LICENSE$
+^Rplots\.pdf$
 
 # Build artifacts
 ^\.\.Rcheck$

@@ -4,7 +4,7 @@
 \alias{parse_residual_facets}
 \title{Parse Residual Facets from Formula}
 \usage{
-parse_residual_facets(formula, data = NULL)
+parse_residual_facets(formula, data = NULL, nested = NULL)
 }
 \arguments{
 \item{formula}{A formula object with lme4-style random effects (e.g., \code{score ~ (1|p) + (1|i:d)}).}
@@ -43,6 +43,7 @@ the facets are crossed. The residual includes all facets (e.g., \code{"p:i:d"}).
 }
 }
 \examples{
+\dontrun{
 # Fully crossed design: p, i, d all crossed with each other
 f1 <- score ~ (1 | p) + (1 | i) + (1 | d)
 parse_residual_facets(f1) # Returns "p:i:d"
@@ -56,6 +57,7 @@ nested_data <- data.frame(
 )
 f2 <- score ~ (1 | p) + (1 | i:d) + (1 | d)
 parse_residual_facets(f2, nested_data) # May return "p:i" if i nested in d
+}
 
 }
 \seealso{

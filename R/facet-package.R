@@ -15,8 +15,10 @@
 #'
 #' @seealso
 #' Useful links:
-#' - <https://github.com/yourusername/mgt>
+#' - <https://github.com/michaelides/facet>
 #'
+#' @importFrom brms bf brm
+#' @importFrom posterior as_draws_matrix extract_variable
 #' @importFrom lme4 lmer
 #' @importFrom reformulas findbars
 #' @importFrom tibble tibble as_tibble
@@ -24,7 +26,9 @@
 #' @importFrom magrittr %>%
 #' @importFrom tidyr pivot_longer crossing pivot_wider
 #' @importFrom rlang as_name as_label is_formula .data
-#' @importFrom stats as.formula formula terms
+#' @importFrom stats as.formula formula terms quantile rnorm sd cor var cov
+#' @importFrom stats qnorm optim complete.cases aggregate setNames aov reorder
+#' @importFrom utils modifyList
 #' @importFrom methods is
 #' @importFrom ggplot2 ggplot aes geom_bar geom_col geom_errorbar labs theme_minimal coord_flip
 #' @importFrom ggplot2 geom_pointrange geom_hline theme element_text facet_wrap

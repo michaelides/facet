@@ -11,7 +11,8 @@ calculate_dstudy_variance(
   aggregation = NULL,
   n_provided = FALSE,
   residual_is = NULL,
-  facet_n = NULL
+  facet_n = NULL,
+  nested_info = NULL
 )
 }
 \arguments{

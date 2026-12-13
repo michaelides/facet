@@ -46,15 +46,30 @@ plot_ranef <- function(x, which = NULL, ci_level = 0.95,
   UseMethod("plot_ranef")
 }
 
+#' @rdname plot_ranef
 #' @export
 plot_ranef.gstudy <- function(x, which = NULL, ci_level = 0.95,
                               sort = TRUE, colors = NULL, ncol = NULL, ...) {
+  plot_ranef_impl(x, which = which, ci_level = ci_level, sort = sort,
+                  colors = colors, ncol = ncol, ...)
+}
+
+#' @rdname plot_ranef
+#' @export
+plot_ranef.mgstudy <- function(x, which = NULL, ci_level = 0.95,
+                               sort = TRUE, colors = NULL, ncol = NULL, ...) {
+  plot_ranef_impl(x, which = which, ci_level = ci_level, sort = sort,
+                  colors = colors, ncol = ncol, ...)
+}
+
+plot_ranef_impl <- function(x, which = NULL, ci_level = 0.95,
+                            sort = TRUE, colors = NULL, ncol = NULL, ...) {
   if (!requireNamespace("ggplot2", quietly = TRUE)) {
     stop("Package 'ggplot2' is required for plotting.", call. = FALSE)
   }
 
-  if (!inherits(x, "gstudy")) {
-    stop("x must be a gstudy object", call. = FALSE)
+  if (!inherits(x, "gstudy") && !inherits(x, "mgstudy")) {
+    stop("x must be a gstudy or mgstudy object", call. = FALSE)
   }
 
   if (x$estimator == "aov") {
@@ -81,27 +96,51 @@ plot_ranef.gstudy <- function(x, which = NULL, ci_level = 0.95,
 
   if (!is.null(which)) {
     which <- match.arg(which, available_facets, several.ok = TRUE)
-    ranef_data <- ranef_data[ranef_data$facet %in% which, ]
+    ranef_data <- ranef_data[ranef_data$facet %in% which, , drop = FALSE]
   }
 
-  if (sort) {
-    ranef_data <- ranef_data[order(ranef_data$estimate), ]
+  if (nrow(ranef_data) == 0) {
+    message("No random effects to plot.")
+    return(invisible(NULL))
   }
 
-  ranef_data$level <- factor(ranef_data$level, levels = unique(ranef_data$level))
+  unique_params <- unique(ranef_data$parameter)
+  has_multi_param <- length(unique_params) > 1
+  if (has_multi_param) {
+    param_label <- sub("_Intercept$", "", ranef_data$parameter)
+    ranef_data$panel <- paste0(ranef_data$facet, " (", param_label, ")")
+  } else {
+    ranef_data$panel <- ranef_data$facet
+  }
+
+  # Build per-panel unique level keys so sorting occurs independently within each
+  # panel and shared level labels across facets (e.g. "1", "2") never collide.
+  sep_token <- "___FACET_SEP___"
+  ranef_data$level_key <- paste0(ranef_data$panel, sep_token, ranef_data$level)
+  panel_order <- unique(ranef_data$panel)
+  ordered_keys <- character(0)
+  for (pnl in panel_order) {
+    sub_df <- ranef_data[ranef_data$panel == pnl, , drop = FALSE]
+    if (sort) {
+      sub_df <- sub_df[order(sub_df$estimate), , drop = FALSE]
+    }
+    ordered_keys <- c(ordered_keys, unique(sub_df$level_key))
+  }
+  ranef_data$level_key <- factor(ranef_data$level_key, levels = ordered_keys)
 
   if (is.null(colors)) {
     colors <- c("steelblue", "darkblue")
   }
 
-  p <- ggplot2::ggplot(ranef_data, ggplot2::aes(x = level, y = estimate)) +
+  p <- ggplot2::ggplot(ranef_data, ggplot2::aes(x = .data$level_key, y = .data$estimate)) +
     ggplot2::geom_pointrange(
-      ggplot2::aes(ymin = lower, ymax = upper),
+      ggplot2::aes(ymin = .data$lower, ymax = .data$upper),
       color = colors[1],
       size = 0.5,
       fatten = 2
     ) +
     ggplot2::geom_hline(yintercept = 0, linetype = "dashed", color = "gray50") +
+    ggplot2::scale_x_discrete(labels = function(lbl) sub(paste0("^.*", sep_token), "", lbl)) +
     ggplot2::coord_flip() +
     ggplot2::labs(
       title = "Caterpillar Plot of Random Effects",
@@ -115,10 +154,13 @@ plot_ranef.gstudy <- function(x, which = NULL, ci_level = 0.95,
       ...
     )
 
-  if (!is.null(which) || length(available_facets) == 1) {
+  n_panels <- length(panel_order)
+  if (n_panels == 1) {
     if (!is.null(which) && length(which) == 1) {
-      p <- p + ggplot2::labs(subtitle = paste("Facet:", which))
+      p <- p + ggplot2::labs(subtitle = paste("Facet:", panel_order[1]))
     }
+  } else if (has_multi_param) {
+    p <- p + ggplot2::facet_wrap(~panel, ncol = ncol, scales = "free_y")
   } else {
     p <- p + ggplot2::facet_wrap(~facet, ncol = ncol, scales = "free_y")
   }
@@ -150,12 +192,18 @@ prepare_ranef_lme4 <- function(model, ci_level = 0.95) {
         call. = FALSE)
     }
 
-    n_levels <- nrow(re_mat)
     n_params <- ncol(re_mat)
+    # lme4 uses an array for joint terms and a list of arrays for separate
+    # terms sharing a grouping factor. Both have one diagonal per level.
+    blocks <- if (is.list(post_var)) post_var else list(post_var)
+    diagonals <- unlist(lapply(blocks, function(block) {
+      lapply(seq_len(dim(block)[1]), function(j) block[j, j, ])
+    }), recursive = FALSE)
+    conditional_variances <- do.call(cbind, diagonals)
 
     results <- lapply(seq_len(n_params), function(j) {
       estimates <- re_mat[, j]
-      ses <- sqrt(pmax(pmin(post_var[, j, j], 1 - .Machine$double.eps), .Machine$double.eps))
+      ses <- sqrt(pmax(conditional_variances[, j], 0))
 
       z <- qnorm(1 - (1 - ci_level) / 2)
 
@@ -175,6 +223,10 @@ prepare_ranef_lme4 <- function(model, ci_level = 0.95) {
     do.call(rbind, results)
   })
 
+  df_all <- Filter(Negate(is.null), df_all)
+  if (length(df_all) == 0) {
+    return(NULL)
+  }
   do.call(rbind, df_all)
 }
 
@@ -195,7 +247,6 @@ prepare_ranef_brms <- function(model, ci_level = 0.95) {
     }
 
     dim_info <- dim(re_array)
-    n_levels <- dim_info[2]
     n_params <- dim_info[3]
 
     results <- lapply(seq_len(n_params), function(j) {
@@ -220,5 +271,9 @@ prepare_ranef_brms <- function(model, ci_level = 0.95) {
     do.call(rbind, results)
   })
 
+  df_all <- Filter(Negate(is.null), df_all)
+  if (length(df_all) == 0) {
+    return(NULL)
+  }
   do.call(rbind, df_all)
 }

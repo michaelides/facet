@@ -35,6 +35,15 @@
 #' @param nested A named list specifying nesting relationships. Names are nested
 #'   facets, values are the facets they are nested within. For example,
 #'   `list(item = "person")` means items are nested within persons.
+#'
+#'   Nested facet levels are numbered 1..n *within* each nesting unit, so level
+#'   `2` of a nested `item` means "the 2nd item of this person" and refers to a
+#'   different item for each person. Consequently the `vc` entry for a nested
+#'   facet is the variance of that facet *within* its nesting facet: with
+#'   `nested = list(item = "person")`, `vc[["item"]]` is sigma^2(i:p), and one
+#'   independent effect is drawn for every (person, item) pair. All ancestors
+#'   are included for deeper nesting. With a formula, `/` supplies nesting when
+#'   `nested = NULL`; an explicit list (including `list()`) overrides that inference.
 #' @param seed Optional random seed for reproducibility.
 #' @param prefix Prefix for factor level names. Default is empty string,
 #'   producing levels like "1", "2", etc.
@@ -138,6 +147,7 @@ simulate_gtheory_data <- function(
 
   if (!is.null(formula)) {
     facets <- extract_facets_from_formula(formula)
+    if (is.null(nested)) nested <- extract_simulation_nesting(formula)
   }
 
   facet_names <- names(facets)
@@ -226,29 +236,52 @@ simulate_gtheory_data <- function(
 #' @return Named list of facet levels (all set to 10 as default)
 #' @keywords internal
 extract_facets_from_formula <- function(formula) {
-  formula_char <- deparse(formula)
-
-  random_pattern <- "\\(\\s*1\\s*\\|\\s*([^)]+)\\)"
-  random_terms <- regmatches(formula_char, gregexpr(random_pattern, formula_char))[[1]]
-
-  if (length(random_terms) == 0) {
+  groups <- simulation_grouping_terms(formula)
+  if (length(groups) == 0) {
     stop("No random effect terms found in formula", call. = FALSE)
   }
+  facets <- unique(unlist(lapply(groups, all.vars), use.names = FALSE))
+  stats::setNames(rep(list(10), length(facets)), facets)
+}
 
-  facets <- list()
-  for (term in random_terms) {
-    facet_spec <- sub(random_pattern, "\\1", term)
-    facet_spec <- trimws(facet_spec)
-
-    if (grepl("\\|", facet_spec)) {
-      parts <- strsplit(facet_spec, "\\|")[[1]]
-      facet_spec <- trimws(parts[length(parts)])
+# Keep original grouping expressions: slash expansion would discard the
+# distinction between explicitly crossed interactions and declared nesting.
+simulation_grouping_terms <- function(formula) {
+  if (inherits(formula, "brmsformula")) formula <- formula$formula
+  if (!inherits(formula, "formula")) stop("formula must be an R formula", call. = FALSE)
+  visit <- function(expr) {
+    if (!is.call(expr)) return(list())
+    if (is.symbol(expr[[1]]) && as.character(expr[[1]]) %in% c("|", "||")) {
+      return(list(expr[[3]]))
     }
-
-    facets[[facet_spec]] <- 10
+    unlist(lapply(as.list(expr)[-1L], visit), recursive = FALSE)
   }
+  visit(formula)
+}
 
-  facets
+extract_simulation_nesting <- function(formula) {
+  merge_specs <- function(left, right) {
+    for (facet in names(right)) left[[facet]] <- unique(c(left[[facet]], right[[facet]]))
+    left
+  }
+  visit <- function(expr) {
+    if (!is.call(expr)) return(list())
+    if (identical(expr[[1]], as.name("/"))) {
+      left <- visit(expr[[2]])
+      right <- visit(expr[[3]])
+      result <- merge_specs(left, right)
+      for (child in setdiff(all.vars(expr[[3]]), names(right))) {
+        result[[child]] <- unique(c(result[[child]], all.vars(expr[[2]])))
+      }
+      return(result)
+    }
+    result <- list()
+    for (part in as.list(expr)[-1L]) result <- merge_specs(result, visit(part))
+    result
+  }
+  result <- list()
+  for (group in simulation_grouping_terms(formula)) result <- merge_specs(result, visit(group))
+  result
 }
 
 #' Validate Correlation Matrix
@@ -319,29 +352,24 @@ generate_design_structure <- function(facets, nested = NULL, prefix = "") {
   for (facet_name in ordered_facets) {
     n_levels <- facets[[facet_name]]
 
-    if (!is.null(nested) && facet_name %in% names(nested)) {
-      nesting_facet <- nested[[facet_name]]
-      if (nesting_facet %in% names(design)) {
-        n_nesting <- facets[[nesting_facet]]
-        design[[facet_name]] <- paste0(
-          prefix,
-          rep(rep(seq_len(n_levels), each = n_total / (n_levels * n_nesting)), n_nesting)
-        )
+    # Nested facets need no special case here. Under the label-reuse convention
+    # (nested levels are numbered 1..n *within* each nesting unit, so "rater 2"
+    # means "the 2nd rater of this person"), a balanced nested design's design
+    # matrix is exactly the full factorial. Generating nested columns positionally
+    # instead produced unbalanced/empty cells whenever another facet was written
+    # before the nesting facet. The nesting structure lives in how EFFECTS are
+    # drawn (see facet_effect_index()), not in the design columns.
+    cycle_length <- n_levels
+    for (prev_facet in ordered_facets[1:which(ordered_facets == facet_name)]) {
+      if (prev_facet != facet_name) {
+        cycle_length <- cycle_length * facets[[prev_facet]]
       }
-    } else {
-      cycle_length <- n_levels
-      for (prev_facet in ordered_facets[1:which(ordered_facets == facet_name)]) {
-        if (prev_facet != facet_name && !(prev_facet %in% names(nested))) {
-          cycle_length <- cycle_length * facets[[prev_facet]]
-        }
-      }
-
-      n_reps <- n_total / (n_levels * (n_total / cycle_length))
-      design[[facet_name]] <- paste0(
-        prefix,
-        rep(seq_len(n_levels), each = n_total / cycle_length, length.out = n_total)
-      )
     }
+
+    design[[facet_name]] <- paste0(
+      prefix,
+      rep(seq_len(n_levels), each = n_total / cycle_length, length.out = n_total)
+    )
   }
 
   design$row_id <- NULL
@@ -377,10 +405,10 @@ generate_univariate <- function(facets, vc, sd_residual, response_var, nested = 
     }
 
     if (vc_value > 0) {
-      n_levels <- facets[[facet_name]]
-      facet_effects <- rnorm(n_levels, 0, sqrt(vc_value))
+      eff_idx <- facet_effect_index(design, facet_name, nested)
+      facet_effects <- rnorm(eff_idx$n, 0, sqrt(vc_value))
 
-      y <- y + facet_effects[as.integer(factor(design[[facet_name]]))]
+      y <- y + facet_effects[eff_idx$index]
     }
   }
 
@@ -391,15 +419,10 @@ generate_univariate <- function(facets, vc, sd_residual, response_var, nested = 
       facet_parts <- strsplit(int_name, ":")[[1]]
       facet_parts <- trimws(facet_parts)
 
-      interaction_term <- interaction(
-        design[facet_parts],
-        drop = TRUE
-      )
+      eff_idx <- facet_effect_index(design, facet_parts, nested)
+      interaction_effects <- rnorm(eff_idx$n, 0, sqrt(vc_value))
 
-      n_interaction_levels <- nlevels(interaction_term)
-      interaction_effects <- rnorm(n_interaction_levels, 0, sqrt(vc_value))
-
-      y <- y + interaction_effects[interaction_term]
+      y <- y + interaction_effects[eff_idx$index]
     }
   }
 
@@ -450,7 +473,7 @@ generate_multivariate_wide <- function(facets, vc, n_dims, dim_names, sd_residua
     }
 
     if (vc_value > 0) {
-      n_levels <- facets[[facet_name]]
+      eff_idx <- facet_effect_index(design, facet_name, nested)
 
       cor_matrix <- if (!is.null(re_cor) && facet_name %in% names(re_cor)) {
         re_cor[[facet_name]]
@@ -458,9 +481,9 @@ generate_multivariate_wide <- function(facets, vc, n_dims, dim_names, sd_residua
         diag(n_dims)
       }
 
-      facet_effects <- generate_correlated_effects(n_levels, cor_matrix, rep(sqrt(vc_value), n_dims))
+      facet_effects <- generate_correlated_effects(eff_idx$n, cor_matrix, rep(sqrt(vc_value), n_dims))
 
-      y_matrix <- y_matrix + facet_effects[as.integer(factor(design[[facet_name]])), ]
+      y_matrix <- y_matrix + facet_effects[eff_idx$index, ]
     }
   }
 
@@ -471,19 +494,14 @@ generate_multivariate_wide <- function(facets, vc, n_dims, dim_names, sd_residua
       facet_parts <- strsplit(int_name, ":")[[1]]
       facet_parts <- trimws(facet_parts)
 
-      interaction_term <- interaction(
-        design[facet_parts],
-        drop = TRUE
-      )
-
-      n_interaction_levels <- nlevels(interaction_term)
+      eff_idx <- facet_effect_index(design, facet_parts, nested)
       interaction_effects <- generate_correlated_effects(
-        n_interaction_levels,
+        eff_idx$n,
         diag(n_dims),
         rep(sqrt(vc_value), n_dims)
       )
 
-      y_matrix <- y_matrix + interaction_effects[interaction_term, ]
+      y_matrix <- y_matrix + interaction_effects[eff_idx$index, ]
     }
   }
 
@@ -537,7 +555,7 @@ generate_multivariate_long <- function(facets, vc, n_dims, dim_names, dim_var,
     }
 
     if (vc_value > 0) {
-      n_levels <- facets[[facet_name]]
+      eff_idx <- facet_effect_index(design_wide, facet_name, nested)
 
       cor_matrix <- if (!is.null(re_cor) && facet_name %in% names(re_cor)) {
         re_cor[[facet_name]]
@@ -545,9 +563,9 @@ generate_multivariate_long <- function(facets, vc, n_dims, dim_names, dim_var,
         diag(n_dims)
       }
 
-      facet_effects <- generate_correlated_effects(n_levels, cor_matrix, rep(sqrt(vc_value), n_dims))
+      facet_effects <- generate_correlated_effects(eff_idx$n, cor_matrix, rep(sqrt(vc_value), n_dims))
 
-      y_matrix <- y_matrix + facet_effects[as.integer(factor(design_wide[[facet_name]])), ]
+      y_matrix <- y_matrix + facet_effects[eff_idx$index, ]
     }
   }
 
@@ -558,19 +576,14 @@ generate_multivariate_long <- function(facets, vc, n_dims, dim_names, dim_var,
       facet_parts <- strsplit(int_name, ":")[[1]]
       facet_parts <- trimws(facet_parts)
 
-      interaction_term <- interaction(
-        design_wide[facet_parts],
-        drop = TRUE
-      )
-
-      n_interaction_levels <- nlevels(interaction_term)
+      eff_idx <- facet_effect_index(design_wide, facet_parts, nested)
       interaction_effects <- generate_correlated_effects(
-        n_interaction_levels,
+        eff_idx$n,
         diag(n_dims),
         rep(sqrt(vc_value), n_dims)
       )
 
-      y_matrix <- y_matrix + interaction_effects[interaction_term, ]
+      y_matrix <- y_matrix + interaction_effects[eff_idx$index, ]
     }
   }
 
@@ -593,27 +606,40 @@ generate_multivariate_long <- function(facets, vc, n_dims, dim_names, dim_var,
   design_long
 }
 
+#' Resolve the Effect-Draw Index for Facets
+#'
+#' Nested labels are local to their nesting unit. Include every ancestor in the
+#' independent-unit key, for both main effects and interaction components.
+#'
+#' @param design Data frame of facet columns from [generate_design_structure()].
+#' @param facet_name Facet name or vector of names making up an interaction.
+#' @param nested Named list of nesting relationships (child -> parent facets).
+#' @return A list with integer `index` per row and `n` independent units.
+#' @keywords internal
+facet_effect_index <- function(design, facet_name, nested = NULL) {
+  ancestors <- function(facet, path = character()) {
+    if (facet %in% path) stop("Cyclic nesting specification involving '", facet, "'.", call. = FALSE)
+    if (!(facet %in% names(design))) stop("Unknown nesting facet '", facet, "'.", call. = FALSE)
+    parents <- if (!is.null(nested)) nested[[facet]] else NULL
+    inherited <- unlist(lapply(parents, ancestors, path = c(path, facet)), use.names = FALSE)
+    unique(c(inherited, facet))
+  }
+  units <- unique(unlist(lapply(facet_name, ancestors), use.names = FALSE))
+  idx <- if (length(units) == 1) factor(design[[units]]) else interaction(design[units], drop = TRUE)
+  list(index = as.integer(idx), n = nlevels(idx))
+}
+
 #' Generate Correlated Effects Using Cholesky Decomposition
 #'
-#' @param n Number of observations
-#' @param cor_matrix Correlation matrix
-#' @param sds Standard deviations (vector of length ncol(cor_matrix))
-#' @return Matrix of correlated effects (n x ncol(cor_matrix))
+#' @param n Number of observations.
+#' @param cor_matrix Correlation matrix.
+#' @param sds Standard deviations, allowing zero-variance effects.
+#' @return Matrix of correlated effects (n x ncol(cor_matrix)).
 #' @keywords internal
 generate_correlated_effects <- function(n, cor_matrix, sds) {
   n_dims <- ncol(cor_matrix)
-
-  if (n_dims == 1) {
-    return(matrix(rnorm(n, 0, sds[1]), ncol = 1))
-  }
-
+  if (n_dims == 1) return(matrix(rnorm(n, 0, sds[1]), ncol = 1))
   Z <- matrix(rnorm(n * n_dims), nrow = n, ncol = n_dims)
-
-  cov_matrix <- diag(sds) %*% cor_matrix %*% diag(sds)
-
-  chol_decomp <- chol(cov_matrix)
-
-  Y <- Z %*% chol_decomp
-
-  Y
+  # Factor the correlation matrix, not a potentially singular covariance matrix.
+  sweep(Z %*% chol(cor_matrix), 2, sds, "*")
 }

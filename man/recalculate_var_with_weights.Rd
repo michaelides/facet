@@ -4,7 +4,16 @@
 \alias{recalculate_var_with_weights}
 \title{Recalculate VAR with Alternative Weights}
 \usage{
-recalculate_var_with_weights(dstudy_obj, weights, dims, ci, probs, n = NULL)
+recalculate_var_with_weights(
+  dstudy_obj,
+  weights,
+  dims,
+  ci,
+  probs,
+  n = NULL,
+  include_composite = TRUE,
+  include_profile = TRUE
+)
 }
 \description{
 Recalculate VAR with Alternative Weights

@@ -76,13 +76,20 @@ gt_draws.gstudy <- function(object, components = NULL, dims = NULL, n = NULL, ..
     stop("Model in gstudy object is not a brmsfit object", call. = FALSE)
   }
 
-  draws <- as_draws_matrix(object$model)
+  draws <- posterior::as_draws_matrix(object$model)
   n_draws <- nrow(draws)
 
   vc_draws <- extract_variance_draws(object, draws)
 
+  n_per_dim <- NULL
   if (is.null(n)) {
     n <- extract_sample_sizes(object)
+    if (isTRUE(object$is_multivariate)) {
+      per_dim <- extract_sample_sizes_per_dim(object)
+      if (!is.null(per_dim) && nrow(per_dim) > 0) {
+        n_per_dim <- expand_n_per_dim(per_dim, sweep = FALSE)
+      }
+    }
   }
 
   is_mv <- object$is_multivariate
@@ -94,7 +101,8 @@ gt_draws.gstudy <- function(object, components = NULL, dims = NULL, n = NULL, ..
       n = n,
       n_draws = n_draws,
       components = components,
-      dims = dims
+      dims = dims,
+      n_per_dim = n_per_dim
     )
   } else {
     result <- build_gstudy_draws_univariate(
@@ -164,7 +172,7 @@ gt_draws.mgstudy <- function(object, components = NULL, dims = NULL, n = NULL, .
 #' draws <- gt_draws(d, what = "coefficients")
 #'
 #' # Multivariate - returns named list
-#' mg <- gstudy(cbind(score1, score2) ~ (1 | person) + (1 | item),
+#' mg <- gstudy(brms::mvbind(score1, score2) ~ (1 | person) + (1 | item),
 #'   data = my_data, estimator = "brms", iter = 2000, cores = 4, refresh = 1000)
 #' md <- dstudy(mg, n = list(item = 10), estimation = "posterior")
 #' draws <- gt_draws(md)
@@ -223,7 +231,16 @@ gt_draws_dstudy_multivariate <- function(object, what, coefficients, dims) {
     stop("No posterior draws available", call. = FALSE)
   }
 
-  available_dims <- if (!is.null(posterior)) names(posterior) else character()
+  per_dim_sweep <- isTRUE(object$is_sweep) && isTRUE(object$n_per_dim$is_sweep)
+  available_dims <- if (per_dim_sweep) {
+    unique(object$n_per_dim$grid$dim)
+  } else if (isTRUE(object$is_sweep)) {
+    as.character(object$gstudy$dimensions)
+  } else if (!is.null(posterior)) {
+    names(posterior)
+  } else {
+    character()
+  }
 
   if (!is.null(dims)) {
     missing <- setdiff(dims, available_dims)
@@ -239,7 +256,18 @@ gt_draws_dstudy_multivariate <- function(object, what, coefficients, dims) {
   result <- list()
 
   if (what %in% c("all", "coefficients") && !is.null(posterior)) {
-    coef_draws <- extract_mv_coefficients_as_list(posterior, coefficients, dims)
+    if (isTRUE(object$is_sweep)) {
+      grid <- if (per_dim_sweep) object$n_per_dim$grid else expand.grid(object$n, stringsAsFactors = FALSE)
+      coef_draws <- stats::setNames(lapply(dims, function(d) {
+        rows <- if (per_dim_sweep) which(grid$dim == d) else seq_len(nrow(grid))
+        dim_object <- object
+        dim_object$posterior <- lapply(posterior[rows], function(x) x[[d]])
+        dim_object$n_per_dim$grid <- grid[rows, , drop = FALSE]
+        extract_sweep_coefficients(dim_object, coefficients, dims = NULL)
+      }), dims)
+    } else {
+      coef_draws <- extract_mv_coefficients_as_list(posterior, coefficients, dims)
+    }
 
     if (what == "all" && !is.null(var)) {
       var_draws <- extract_dstudy_var_as_list(object, dims)
@@ -250,7 +278,13 @@ gt_draws_dstudy_multivariate <- function(object, what, coefficients, dims) {
   }
 
   if (what %in% c("all", "composite") && !is.null(composite_post)) {
-    result$composite <- extract_dstudy_composite(object, coefficients)
+    if (isTRUE(object$is_sweep)) {
+      composite_object <- object
+      composite_object$posterior <- composite_post
+      result$composite <- extract_sweep_coefficients(composite_object, coefficients, dims = NULL)
+    } else {
+      result$composite <- extract_dstudy_composite(object, coefficients)
+    }
   }
 
   if (what == "var" && !is.null(var)) {
@@ -271,6 +305,7 @@ gt_draws_dstudy_multivariate <- function(object, what, coefficients, dims) {
 #' @keywords internal
 build_gstudy_draws_univariate <- function(object, vc_draws, n, n_draws, components) {
   available_components <- names(vc_draws)
+  all_vc_draws <- vc_draws
 
   if (!is.null(components)) {
     missing <- setdiff(components, available_components)
@@ -281,17 +316,24 @@ build_gstudy_draws_univariate <- function(object, vc_draws, n, n_draws, componen
     vc_draws <- vc_draws[intersect(components, available_components)]
   }
 
+  residual <- if (!is.null(object$sample_size_info) &&
+      !is.null(object$sample_size_info$residual$facets) &&
+      nzchar(object$sample_size_info$residual$facets)) {
+    object$sample_size_info$residual$facets
+  } else if (!is.null(object$formula) && !is.null(object$data)) {
+    parse_residual_facets(object$formula, object$data)
+  } else NULL
   coef_result <- calculate_single_posterior(
-    vc_draws = vc_draws,
+    vc_draws = all_vc_draws,
     n = n,
     object_spec = object$object,
     universe_spec = object$object,
     error_spec = NULL,
     agg_facets = NULL,
-    residual_is = NULL,
+    residual_is = residual,
     gstudy_obj = object,
-    n_provided = FALSE,
-    use_scaled = FALSE
+    n_provided = TRUE,
+    use_scaled = TRUE
   )
 
   result <- data.frame(draw = seq_len(n_draws))
@@ -316,9 +358,10 @@ build_gstudy_draws_univariate <- function(object, vc_draws, n, n_draws, componen
 #' Returns a named list of tibbles, one per dimension.
 #' Each tibble has the same structure as univariate.
 #'
+#' @param n_per_dim Optional resolved per-dimension sample sizes.
 #' @keywords internal
 build_gstudy_draws_multivariate <- function(object, vc_draws, n, n_draws,
-                                            components, dims) {
+                                            components, dims, n_per_dim = NULL) {
   available_dims <- names(vc_draws)
 
   if (!is.null(dims)) {
@@ -334,6 +377,7 @@ build_gstudy_draws_multivariate <- function(object, vc_draws, n, n_draws,
 
   for (d in names(vc_draws)) {
     dim_draws <- vc_draws[[d]]
+    all_dim_draws <- dim_draws
 
     if (!is.null(components)) {
       available_comps <- names(dim_draws)
@@ -345,17 +389,24 @@ build_gstudy_draws_multivariate <- function(object, vc_draws, n, n_draws,
       dim_draws <- dim_draws[intersect(components, available_comps)]
     }
 
+    residual <- if (!is.null(object$sample_size_info) &&
+        !is.null(object$sample_size_info$residual$facets) &&
+        nzchar(object$sample_size_info$residual$facets)) {
+      object$sample_size_info$residual$facets
+    } else if (!is.null(object$formula) && !is.null(object$data)) {
+      parse_residual_facets(object$formula, object$data)
+    } else NULL
     coef_result <- calculate_single_posterior(
-      vc_draws = dim_draws,
-      n = n,
+      vc_draws = all_dim_draws,
+      n = resolve_dim_n(d, n_per_dim, n),
       object_spec = object$object,
       universe_spec = object$object,
       error_spec = NULL,
       agg_facets = NULL,
-      residual_is = NULL,
+      residual_is = residual,
       gstudy_obj = object,
-      n_provided = FALSE,
-      use_scaled = FALSE
+      n_provided = TRUE,
+      use_scaled = TRUE
     )
 
     dim_result <- data.frame(draw = seq_len(n_draws), stringsAsFactors = FALSE)
@@ -468,7 +519,18 @@ extract_mv_coefficients_as_list <- function(posterior, coefficients, dims) {
 #' @keywords internal
 extract_sweep_coefficients <- function(object, coefficients, dims) {
   posterior <- object$posterior
-  n_grid <- object$n
+  # object$n is the raw user-supplied list (e.g. list(Task = c(3,5,10))), whereas
+  # `posterior` holds one element per row of expand.grid(n). Expand here so that
+  # n_grid[[facet]][i] lines up with posterior[[i]] instead of returning NA once
+  # i exceeds a facet's candidate count.
+  n_grid <- if (!is.null(object$n_per_dim$grid)) {
+    grid <- object$n_per_dim$grid
+    grid[, setdiff(names(grid), "dim"), drop = FALSE]
+  } else if (is.null(object$n) || length(object$n) == 0) {
+    object$n
+  } else {
+    expand.grid(object$n, stringsAsFactors = FALSE)
+  }
 
   result_list <- list()
 

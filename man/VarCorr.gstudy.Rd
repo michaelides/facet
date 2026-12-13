@@ -4,10 +4,13 @@
 \alias{VarCorr.gstudy}
 \title{Extract Variance-Covariance Matrices from gstudy Objects}
 \usage{
-\method{VarCorr}{gstudy}(x, ...)
+\method{VarCorr}{gstudy}(x, sigma = 1, ...)
 }
 \arguments{
 \item{x}{A gstudy object.}
+
+\item{sigma}{Optional residual standard deviation scaling factor (forwarded to
+\code{\link[lme4:VarCorr]{lme4::VarCorr}} for lme4 models).}
 
 \item{...}{Additional arguments passed to the underlying VarCorr method
 (e.g., \code{\link[lme4:VarCorr]{lme4::VarCorr}} or

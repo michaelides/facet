@@ -7,12 +7,24 @@
 #' @param gstudy_obj An object of class "gstudy" from [gstudy()].
 #' @param n A named list specifying the number of levels for each facet
 #' in the D-study design (e.g., `list(items = 10, raters = 3)`).
+#' For nested facets (e.g., `Rater` nested within `Task`), `n` specifies the
+#' **number of levels per nesting unit** (Brennan's \eqn{n'_r}), not the total
+#' number of unique labels across nesting units. For example, in `brennan`
+#' (\eqn{p \times t \times (r:t)}), `n = list(Task = 3, Rater = 4)` denotes 3
+#' tasks with 4 raters per task (12 raters total), so components involving
+#' `Rater` (`Rater` / `Rater:Task` and `Residual`) are divided by
+#' \eqn{n'_t \times n'_r = 12}. When `n` is omitted, nested facets default to
+#' their per-nesting-unit harmonic mean from the G-study
+#' (`harmonic_mean_per_group`, equal to the per-group count in balanced designs).
 #' Can also be a list of vectors to explore multiple sample sizes.
 #' For multivariate G-studies fit with \code{unbalanced = TRUE}, this may
 #' instead be a tibble with columns \code{dim}, \code{facet}, and \code{n},
 #' giving a different sample size per (dimension, facet). Supplying multiple
 #' rows for the same (dimension, facet) triggers a sweep, in which case the
-#' sweep is performed independently within each dimension.
+#' sweep is performed independently within each dimension. These independent
+#' sweeps return dimension-specific coefficients without composite rows, because
+#' there is no shared design pairing across dimensions. Use a common list sweep
+#' or a single per-dimension design when composite coefficients are needed.
 #' @param universe Specification for components that contribute to the universe score.
 #' The object of measurement (first component from the G-study formula) is always
 #' included in the universe. Can be:
@@ -50,10 +62,17 @@
 #' as mean(SD)^2 rather than mean(SD^2).
 #' When estimation = "posterior" is requested with non-brms estimator,
 #' a warning is issued and the gstudy model is refit with estimator = "brms".
-#' @param cut_score Optional numeric value specifying a cutoff score for criterion-referenced
-#' decisions. When provided, calculates phi-cut coefficient (phi_cut) in addition to standard
-#' phi coefficient. For multivariate models, can be a single value applied to all dimensions.
-#' Default is NULL (no phi-cut calculation).
+#' @param cut_score Optional numeric cutoff score(s) for criterion-referenced
+#' decisions (\eqn{\Phi(\lambda)}). For univariate models, supply a single
+#' numeric value. For multivariate models, supply either a single value applied
+#' to all dimensions or a named numeric vector with dimension names and an
+#' optional `"Composite"` entry (e.g., `c(A = 50, B = 60, Composite = 55)`).
+#' When no explicit `"Composite"` cut score is supplied and all weights are
+#' nonnegative, the composite cut score is derived on the composite's metric as
+#' \eqn{\lambda_C = \sum_v w_v \lambda_v} (with a message if a scalar
+#' `cut_score` is scaled by \eqn{\sum w_v \neq 1}). If any weight is negative
+#' (e.g., a difference score) and no explicit `"Composite"` cut score is given,
+#' composite `phi_cut` returns `NA` with a warning. Default is NULL.
 #' @param ci Character vector specifying which coefficients to compute credible intervals for.
 #' Options: "g", "phi", "phi-cut". Can specify multiple: `ci = c("g", "phi")`.
 #' Credible intervals are only available when using the brms estimator.
@@ -63,8 +82,12 @@
 #' Works like the `quantile()` function. Only used when `ci` is specified.
 #' @param weights Numeric vector of weights for computing composite coefficients.
 #' Length must match the number of dimensions in the multivariate design.
-#' Default is NULL, which uses equal weights (1 for each dimension).
-#' Only applicable for multivariate G-studies (mgstudy objects).
+#' Default is `NULL`, which uses equal mean-score weights `rep(1 / k, k)`
+#' (matching mGENOVA's effective mean-score composite convention so the
+#' composite shares the original item/subscale metric). User-supplied `weights`
+#' are **not** force-normalized, preserving sum-score (`c(1, 1)`), scaled-score,
+#' and difference-score (`c(1, -1)`) composites. Only applicable for
+#' multivariate G-studies (`mgstudy` objects).
 #' @param ... Additional arguments (currently unused).
 #' @family decision studies
 #'
@@ -148,8 +171,12 @@
 #' reliabilities, as the composite "borrows strength" from correlations.
 #'
 #' The `weights` parameter controls the contribution of each dimension:
-#' - Default: `NULL` uses equal weights (1 for each dimension)
-#' - Custom: Provide a numeric vector with length matching the number of dimensions
+#' - Default: `NULL` uses equal mean-score weights `rep(1 / k, k)` so the
+#'   composite stays on the same score metric as individual dimensions.
+#' - Custom: Provide a numeric vector with length matching the number of
+#'   dimensions; user-supplied weights are preserved without force-normalization
+#'   to support sum scores (`c(1, 1)`), custom scalings, and difference scores
+#'   (`c(1, -1)`).
 #'
 #' For posterior estimation with brms estimator, composite coefficients are computed
 #' for each posterior draw, properly propagating uncertainty to the final estimates.
@@ -209,10 +236,12 @@ dstudy <- function(gstudy_obj, n = list(), universe = NULL,
   estimation <- est$estimation
 
   # 3. Validate cut_score and ci parameters
-  csc <- validate_cut_score_ci(gstudy_obj, cut_score, ci, probs)
+  csc <- validate_cut_score_ci(gstudy_obj, cut_score, ci, probs, weights = weights)
   mu_y <- csc$mu_y
   ci <- csc$ci
   probs <- csc$probs
+  cut_score_raw <- cut_score
+  cut_score <- csc$cut_score_resolved
 
   # 4. Parse specifications
   specs <- parse_dstudy_specifications(gstudy_obj, universe, error, aggregation)
@@ -235,11 +264,15 @@ dstudy <- function(gstudy_obj, n = list(), universe = NULL,
   n_per_dim <- ns$n_per_dim
   n_tibble <- ns$n_tibble
   is_sweep <- ns$is_sweep
+  per_dim_sweep <- is_sweep && !is.null(n_per_dim) && isTRUE(n_per_dim$is_sweep)
+  if (per_dim_sweep) {
+    message("Per-dimension sweeps are independent; composite coefficients are not calculated.")
+  }
 
   if (estimation == "posterior") {
     # Use posterior-based calculation
     if (is_sweep) {
-      n_grid <- expand.grid(n, stringsAsFactors = FALSE)
+      n_grid <- if (per_dim_sweep) n_per_dim$grid else expand.grid(n, stringsAsFactors = FALSE)
 
       # Only calculate both unscaled and scaled estimates when n was not provided by user
       if (!n_provided) {
@@ -373,6 +406,7 @@ dstudy <- function(gstudy_obj, n = list(), universe = NULL,
           mu_y = mu_y,
           ci = ci,
           probs = probs,
+          weights = weights,
           n_per_dim = n_per_dim
         )
         scaled_coefs <- posterior_results_scaled$coefficients
@@ -423,6 +457,10 @@ dstudy <- function(gstudy_obj, n = list(), universe = NULL,
     composite_vc <- NULL
     composite_post <- NULL
     var_results <- NULL
+    if (is_sweep && is_multivariate) {
+      sweep_results <- if (n_provided) posterior_results else posterior_results_scaled
+      composite_post <- sweep_results$composite_posterior
+    }
 
     # Extract composite variance components from posterior_results
     # This is populated by calculate_coefficients_posterior() for multivariate models
@@ -444,8 +482,15 @@ dstudy <- function(gstudy_obj, n = list(), universe = NULL,
     # For posterior, calculate variance components with both scaled and unscaled
     # Remove diagnostic columns from brms estimator
     # But only if NOT in sweep mode (sweep mode uses base variance components)
+    nested_info <- extract_nested_info(gstudy_obj)
+    dstudy_facet_n <- unlist(extract_sample_sizes(gstudy_obj))
     if (!is_sweep) {
-      d_vc <- calculate_dstudy_variance(vc, n, object, aggregation, TRUE, residual_is_effective, facet_n = gstudy_obj$facet_n)
+      d_vc <- apply_per_dim(
+        vc, n, n_per_dim, n_tibble, calculate_dstudy_variance,
+        object = object, aggregation = aggregation, n_provided = TRUE,
+        residual_is = residual_is_effective, facet_n = dstudy_facet_n,
+        nested_info = nested_info
+      )
     } else {
       # For sweep mode, use base variance components (sweep handles scaling separately)
       d_vc <- vc
@@ -458,24 +503,33 @@ dstudy <- function(gstudy_obj, n = list(), universe = NULL,
   } else if (is_sweep) {
     # Initialize var_results for sweep path
     var_results <- NULL
+    nested_info <- extract_nested_info(gstudy_obj)
+    dstudy_facet_n <- unlist(extract_sample_sizes(gstudy_obj))
 
-    # Create grid of all sample size combinations
-    n_grid <- expand.grid(n, stringsAsFactors = FALSE)
+    # A per-dimension grid carries its dimension identity alongside sample sizes.
+    n_grid <- if (per_dim_sweep) n_per_dim$grid else expand.grid(n, stringsAsFactors = FALSE)
 
     # Calculate coefficients for each combination
     results <- lapply(seq_len(nrow(n_grid)), function(i) {
-      n_current <- as.list(n_grid[i, , drop = FALSE])
+      n_columns <- if (per_dim_sweep) setdiff(names(n_grid), "dim") else names(n_grid)
+      n_current <- as.list(n_grid[i, n_columns, drop = FALSE])
       n_current <- lapply(n_current, function(x) as.numeric(x))
+      vc_current <- if (per_dim_sweep) {
+        vc[vc$dim == n_grid$dim[i], , drop = FALSE]
+      } else {
+        vc
+      }
+      nested_current <- if (per_dim_sweep) extract_nested_info(gstudy_obj, dim = n_grid$dim[i]) else nested_info
 
       if (!n_provided) {
         # When n not provided: use divided variance for scaled estimates
         # Scaled: divide variance components by sample sizes of non-object facets
-        vc_scaled <- calculate_divided_variance(vc, n_current, object, residual_is_effective)
+        vc_scaled <- calculate_divided_variance(vc_current, n_current, object, residual_is_effective, nested_info = nested_current)
         scaled_coefs <- calculate_divided_coefficients(vc_scaled, object, error,
           aggregation, residual_is_effective, universe_spec, cut_score, mu_y)
 
         # Unscaled: use original variance components directly
-        unscaled_coefs <- calculate_coefficients(vc, n_current, object, error,
+        unscaled_coefs <- calculate_coefficients(vc_current, n_current, object, error,
           aggregation, residual_is_effective, universe_spec, cut_score, mu_y)
 
         # Add estimate type and combine
@@ -491,7 +545,7 @@ dstudy <- function(gstudy_obj, n = list(), universe = NULL,
         cbind(data.frame(n_current, stringsAsFactors = FALSE, check.names = FALSE), combined)
       } else {
         # When n is provided: use standard D-study variance calculation
-        d_vc <- calculate_dstudy_variance(vc, n_current, object, aggregation, n_provided, residual_is_effective, facet_n = gstudy_obj$facet_n)
+        d_vc <- calculate_dstudy_variance(vc_current, n_current, object, aggregation, n_provided, residual_is_effective, facet_n = dstudy_facet_n, nested_info = nested_current)
 
         # Calculate coefficients (scaled only, no estimate column)
         scaled_coefs <- calculate_coefficients(d_vc, n_current, object, error,
@@ -504,17 +558,17 @@ dstudy <- function(gstudy_obj, n = list(), universe = NULL,
     coefficients <- do.call(rbind, results)
     coefficients <- tibble::as_tibble(coefficients)
 
-    # Calculate composite coefficients for multivariate designs (sweep path)
-    if (is_multivariate && length(dimensions) > 1) {
+    # Independent per-dimension sweeps have no shared design for a composite.
+    if (is_multivariate && length(dimensions) > 1 && !per_dim_sweep) {
       composite_results <- lapply(seq_len(nrow(n_grid)), function(i) {
         n_current <- as.list(n_grid[i, , drop = FALSE])
         n_current <- lapply(n_current, function(x) as.numeric(x))
 
         # Get variance components for this iteration
         if (!n_provided) {
-          d_vc_iter <- calculate_dstudy_variance(vc, n_current, object, aggregation, FALSE, residual_is_effective, facet_n = gstudy_obj$facet_n)
+          d_vc_iter <- calculate_dstudy_variance(vc, n_current, object, aggregation, FALSE, residual_is_effective, facet_n = dstudy_facet_n, nested_info = nested_info)
         } else {
-          d_vc_iter <- calculate_dstudy_variance(vc, n_current, object, aggregation, n_provided, residual_is_effective, facet_n = gstudy_obj$facet_n)
+          d_vc_iter <- calculate_dstudy_variance(vc, n_current, object, aggregation, n_provided, residual_is_effective, facet_n = dstudy_facet_n, nested_info = nested_info)
         }
 
         composite_coefs <- calculate_composite_coefficients(
@@ -553,6 +607,8 @@ dstudy <- function(gstudy_obj, n = list(), universe = NULL,
   } else {
     # Initialize var_results for non-posterior estimation
     var_results <- NULL
+    nested_info <- extract_nested_info(gstudy_obj)
+    dstudy_facet_n <- unlist(extract_sample_sizes(gstudy_obj))
 
     # 11. Non-sweep path: calculate coefficients
     if (!n_provided) {
@@ -561,7 +617,8 @@ dstudy <- function(gstudy_obj, n = list(), universe = NULL,
       vc_scaled <- apply_per_dim(
         vc = vc, n = n, n_per_dim = n_per_dim, n_tibble = n_tibble,
         fn = calculate_divided_variance,
-        object = object, residual_is = residual_is_effective
+        object = object, residual_is = residual_is_effective,
+        nested_info = nested_info
       )
       scaled_coefs <- calculate_divided_coefficients(vc_scaled, object, error,
         aggregation, residual_is_effective, universe_spec, cut_score, mu_y)
@@ -595,7 +652,8 @@ dstudy <- function(gstudy_obj, n = list(), universe = NULL,
         vc = vc, n = n, n_per_dim = n_per_dim, n_tibble = n_tibble,
         fn = calculate_dstudy_variance,
         object = object, aggregation = aggregation, n_provided = TRUE,
-        residual_is = residual_is_effective, facet_n = gstudy_obj$facet_n
+        residual_is = residual_is_effective, facet_n = dstudy_facet_n,
+        nested_info = nested_info
       )
 
       # Calculate composite coefficients for multivariate designs
@@ -617,6 +675,11 @@ dstudy <- function(gstudy_obj, n = list(), universe = NULL,
           estimate_label = "scaled"
         )
         coefficients <- comp_scaled$coefficients
+        var_results <- comp_scaled$var_results
+        comp_vc <- build_composite_vc_from_point(d_vc, dimensions, weights, gstudy_obj$correlations)
+        if (!is.null(comp_vc)) {
+          d_vc <- dplyr::bind_rows(d_vc, comp_vc)
+        }
       }
     } else {
       # When n IS provided: use standard D-study variance calculation
@@ -624,7 +687,8 @@ dstudy <- function(gstudy_obj, n = list(), universe = NULL,
         vc = vc, n = n, n_per_dim = n_per_dim, n_tibble = n_tibble,
         fn = calculate_dstudy_variance,
         object = object, aggregation = aggregation, n_provided = n_provided,
-        residual_is = residual_is_effective, facet_n = gstudy_obj$facet_n
+        residual_is = residual_is_effective, facet_n = dstudy_facet_n,
+        nested_info = nested_info
       )
 
       # Calculate coefficients (scaled only, no estimate column)
@@ -639,6 +703,12 @@ dstudy <- function(gstudy_obj, n = list(), universe = NULL,
       )
       coefficients <- comp_result$coefficients
       var_results <- comp_result$var_results
+      if (is_multivariate && length(dimensions) > 1) {
+        comp_vc <- build_composite_vc_from_point(d_vc, dimensions, weights, gstudy_obj$correlations)
+        if (!is.null(comp_vc)) {
+          d_vc <- dplyr::bind_rows(d_vc, comp_vc)
+        }
+      }
     }
   }
 
@@ -651,9 +721,52 @@ dstudy <- function(gstudy_obj, n = list(), universe = NULL,
     residual_composition = residual_composition, is_sweep = is_sweep,
     estimation = estimation, posterior = if (estimation == "posterior") posterior else NULL,
     composite_post = composite_post, var_results = var_results,
-    is_multivariate = is_multivariate, cut_score = cut_score, mu_y = mu_y,
+    is_multivariate = is_multivariate, cut_score = cut_score_raw, mu_y = mu_y,
     ci = ci, probs = probs, weights = weights
   )
+}
+
+apply_nested_default_n <- function(n_list, nested_info) {
+  if (is.null(nested_info) || length(nested_info) == 0 || length(n_list) == 0) {
+    return(n_list)
+  }
+
+  # For each nested facet, pick its immediate nesting parent (smallest
+  # harmonic_mean_per_group when transitive pairs such as item_in_subtest and
+  # item_in_domain both appear in nested_info).
+  by_nested <- list()
+  for (info in nested_info) {
+    nf <- info$nested_facet
+    if (is.null(nf) || !nf %in% names(n_list)) next
+    hm <- info$harmonic_mean_per_group
+    if (is.null(hm) || !is.finite(hm) || hm <= 0) next
+    if (is.null(by_nested[[nf]]) || hm < by_nested[[nf]]$harmonic_mean_per_group) {
+      by_nested[[nf]] <- info
+    }
+  }
+
+  for (nf in names(by_nested)) {
+    n_list[[nf]] <- by_nested[[nf]]$harmonic_mean_per_group
+  }
+
+  n_list
+}
+
+extract_nested_info <- function(gstudy_obj, dim = NULL) {
+  if (is.null(gstudy_obj)) {
+    return(NULL)
+  }
+  if (!is.null(dim) && !is.null(gstudy_obj$sample_size_info_per_dim) &&
+      !is.null(gstudy_obj$sample_size_info_per_dim[[dim]])) {
+    dim_nested <- gstudy_obj$sample_size_info_per_dim[[dim]]$nested
+    if (!is.null(dim_nested) && length(dim_nested) > 0) {
+      return(dim_nested)
+    }
+  }
+  if (!is.null(gstudy_obj$sample_size_info)) {
+    return(gstudy_obj$sample_size_info$nested)
+  }
+  NULL
 }
 
 extract_sample_sizes <- function(gstudy_obj) {
@@ -670,14 +783,15 @@ extract_sample_sizes <- function(gstudy_obj) {
     n_list <- list()
     for (facet in facets) {
       if (facet %in% names(data)) {
-        n_list[[facet]] <- length(unique(data[[facet]]))
+        n_list[[facet]] <- length(unique(data[[facet]][!is.na(data[[facet]])]))
       }
     }
-
-    n_list
   } else {
-    as.list(facet_n)
+    n_list <- as.list(facet_n)
   }
+
+  nested_info <- extract_nested_info(gstudy_obj)
+  apply_nested_default_n(n_list, nested_info)
 }
 
 extract_sample_sizes_per_dim <- function(gstudy_obj) {
@@ -705,5 +819,17 @@ extract_sample_sizes_per_dim <- function(gstudy_obj) {
   }
 
   main_rows$facet <- main_rows$effect
+
+  # Replace total unique counts with per-nesting-unit harmonic means for nested
+  # facets within each dimension so per-dim defaults match extract_sample_sizes().
+  for (d in unique(main_rows$dim)) {
+    ssi <- sample_size_info_per_dim[[d]]
+    if (is.null(ssi) || is.null(ssi$nested) || length(ssi$nested) == 0) next
+    idx <- which(main_rows$dim == d)
+    dim_n <- stats::setNames(as.list(main_rows$n[idx]), main_rows$facet[idx])
+    dim_n <- apply_nested_default_n(dim_n, ssi$nested)
+    main_rows$n[idx] <- vapply(main_rows$facet[idx], function(f) dim_n[[f]], numeric(1))
+  }
+
   main_rows[, c("dim", "facet", "n"), drop = FALSE]
 }

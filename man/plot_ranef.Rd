@@ -2,9 +2,31 @@
 % Please edit documentation in R/plot-ranef.R
 \name{plot_ranef}
 \alias{plot_ranef}
+\alias{plot_ranef.gstudy}
+\alias{plot_ranef.mgstudy}
 \title{Caterpillar Plot for Random Effects}
 \usage{
 plot_ranef(
+  x,
+  which = NULL,
+  ci_level = 0.95,
+  sort = TRUE,
+  colors = NULL,
+  ncol = NULL,
+  ...
+)
+
+\method{plot_ranef}{gstudy}(
+  x,
+  which = NULL,
+  ci_level = 0.95,
+  sort = TRUE,
+  colors = NULL,
+  ncol = NULL,
+  ...
+)
+
+\method{plot_ranef}{mgstudy}(
   x,
   which = NULL,
   ci_level = 0.95,

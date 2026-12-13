@@ -51,8 +51,10 @@ interactions with the object (e.g., Person:Rater).
 When interaction terms are included in the universe, separate latent score
 variables are created for each level of the non-object facet. For example,
 if universe includes "Person:Rater" with raters A, B, C, the output will
-have columns \code{latent_RaterA}, \code{latent_RaterB}, \code{latent_RaterC} in addition
-to the base \code{latent} column.
+have columns \code{latent_Rater_A}, \code{latent_Rater_B}, \code{latent_Rater_C} in addition
+to the base \code{latent} column. Names include the facet to distinguish interactions
+whose levels have the same labels. Multivariate names append the dimension,
+for example \code{latent_Rater_A_score1}.
 }
 
 \subsection{Multivariate Models}{

@@ -1,6 +1,6 @@
 Package: facet
 Title: facet: framework for Generalizability Theory
-Version: 0.0.11
+Version: 0.0.12
 Authors@R: c(
     person("George", "Michaelides", email = "g.michaelides@uea.ac.uk", role = c("aut", "cre")),
     person("Duncan", "Jackson", email = "duncan.jackson@kcl.ac.uk", role = "aut")
@@ -24,6 +24,7 @@ Imports:
   tidyr,
   rlang,
   stats,
+  utils,
   methods,
   magrittr,
   purrr,
@@ -34,7 +35,7 @@ Suggests:
   knitr,
   rmarkdown,
   covr,
-  geigen
+  MASS
 VignetteBuilder: knitr
 Config/testthat/edition: 3
 Encoding: UTF-8
@@ -65,4 +66,4 @@ Collate:
     plot-ranef.R
     data.R
     methods.R
-Config/roxygen2/version: 8.0.0
+Config/roxygen2/version: 8.1.1

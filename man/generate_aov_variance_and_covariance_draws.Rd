@@ -2,17 +2,18 @@
 % Please edit documentation in R/viable.R
 \name{generate_aov_variance_and_covariance_draws}
 \alias{generate_aov_variance_and_covariance_draws}
-\title{Generate Variance and Covariance Draws from aov Point Estimates}
+\title{Represent ANOVA Point Estimates in Draw-Shaped Form}
 \usage{
-generate_aov_variance_and_covariance_draws(gstudy_obj, n_draws = 1000)
+generate_aov_variance_and_covariance_draws(gstudy_obj, n_draws = 1)
 }
 \arguments{
-\item{gstudy_obj}{A gstudy object with aov estimator}
+\item{gstudy_obj}{A gstudy object with aov estimator.}
 
-\item{n_draws}{Number of pseudo-draws to generate (default 1000)}
+\item{n_draws}{Number of identical point-estimate copies (default 1).}
 }
 \description{
-Uses variance estimates and SEs to generate normal pseudo-posterior draws,
-and converts correlation draws to covariance draws.
+Replicates point estimates for the common weighted-coefficient interface.
+ANOVA optimization is deterministic; these are not posterior draws and must
+not be used to manufacture uncertainty intervals.
 }
 \keyword{internal}

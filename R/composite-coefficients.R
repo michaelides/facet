@@ -21,10 +21,22 @@ NULL
 #'   - `residual_cov`: Tibble of residual covariances
 #'   - `random_effect_cov`: Named list of random effect covariances per facet
 #'
+#' @param scale_factor Divisor applied to both the variances and the
+#'   covariances of this component.
+#' @param cov_scale_factor Optional named numeric vector, one entry per
+#'   dimension, giving the D-study divisor already applied to that dimension's
+#'   stored variance. Covariances arrive from the G-study unscaled, so an
+#'   off-diagonal entry is divided by `sqrt(sf_i * sf_j)` — the covariance of
+#'   two means scales as the geometric mean of their variance divisors, since
+#'   each SD scales by `1 / sqrt(sf)`. When `NULL` the divisors are inferred
+#'   from `var_unscaled / var`. Without this the diagonal was D-study scaled
+#'   while the off-diagonal stayed at G-study magnitude, inflating composite
+#'   error variance by the D-study divisor.
+#'
 #' @return A symmetric variance-covariance matrix with dimensions as row/column names
 #'
 #' @keywords internal
-build_component_covariance_matrix <- function(vc, component, dimensions, correlations = NULL, scale_factor = 1) {
+build_component_covariance_matrix <- function(vc, component, dimensions, correlations = NULL, scale_factor = 1, cov_scale_factor = NULL) {
   n_dim <- length(dimensions)
   cov_matrix <- matrix(0, n_dim, n_dim)
   rownames(cov_matrix) <- dimensions
@@ -37,6 +49,17 @@ build_component_covariance_matrix <- function(vc, component, dimensions, correla
     }
   }
 
+  if (is.null(cov_scale_factor)) {
+    cov_scale_factor <- infer_cov_scale_factors(vc, component, dimensions)
+  }
+  cov_divisor <- function(d1, d2) {
+    sf1 <- if (d1 %in% names(cov_scale_factor)) cov_scale_factor[[d1]] else 1
+    sf2 <- if (d2 %in% names(cov_scale_factor)) cov_scale_factor[[d2]] else 1
+    if (!is.finite(sf1) || sf1 <= 0) sf1 <- 1
+    if (!is.finite(sf2) || sf2 <= 0) sf2 <- 1
+    scale_factor * sqrt(sf1 * sf2)
+  }
+
   if (!is.null(correlations) && component == "Residual") {
     if (!is.null(correlations$residual_cov) && nrow(correlations$residual_cov) > 0) {
       for (i in seq_len(nrow(correlations$residual_cov))) {
@@ -44,8 +67,7 @@ build_component_covariance_matrix <- function(vc, component, dimensions, correla
         idx1 <- match(row$dim1, dimensions)
         idx2 <- match(row$dim2, dimensions)
         if (!is.na(idx1) && !is.na(idx2)) {
-          # Scale the covariance by the scale_factor
-          scaled_cov <- row$estimate / scale_factor
+          scaled_cov <- row$estimate / cov_divisor(row$dim1, row$dim2)
           cov_matrix[idx1, idx2] <- scaled_cov
           cov_matrix[idx2, idx1] <- scaled_cov
         }
@@ -61,8 +83,7 @@ build_component_covariance_matrix <- function(vc, component, dimensions, correla
           idx1 <- match(row$dim1, dimensions)
           idx2 <- match(row$dim2, dimensions)
           if (!is.na(idx1) && !is.na(idx2)) {
-            # Scale the covariance by the scale_factor
-            scaled_cov <- row$estimate / scale_factor
+            scaled_cov <- row$estimate / cov_divisor(row$dim1, row$dim2)
             cov_matrix[idx1, idx2] <- scaled_cov
             cov_matrix[idx2, idx1] <- scaled_cov
           }
@@ -72,6 +93,37 @@ build_component_covariance_matrix <- function(vc, component, dimensions, correla
   }
 
   cov_matrix
+}
+
+#' Infer the D-study Divisor Already Applied to a Component's Variances
+#'
+#' A D-study variance components tibble carries `var` (scaled), `var_unscaled`
+#' and `var_scaled`. Their ratio is the divisor actually applied to each
+#' dimension, including any aggregation adjustment, so covariances taken from
+#' the (unscaled) G-study correlations can be brought onto the same footing
+#' without re-deriving sample-size logic. Returns 1 per dimension for G-study
+#' tibbles, where nothing has been scaled.
+#'
+#' @param vc A variance components tibble.
+#' @param component Component name.
+#' @param dimensions Character vector of dimension names.
+#' @return Named numeric vector of divisors, one per dimension.
+#' @keywords internal
+infer_cov_scale_factors <- function(vc, component, dimensions) {
+  sf <- setNames(rep(1, length(dimensions)), dimensions)
+  if (is.null(vc) || !all(c("var", "var_unscaled") %in% names(vc))) {
+    return(sf)
+  }
+  for (d in dimensions) {
+    rows <- which(vc$component == component & vc$dim == d)
+    if (length(rows) == 0) next
+    scaled <- vc$var[rows[1]]
+    unscaled <- vc$var_unscaled[rows[1]]
+    if (is.finite(scaled) && is.finite(unscaled) && scaled > 0 && unscaled > 0) {
+      sf[[d]] <- unscaled / scaled
+    }
+  }
+  sf
 }
 
 #' Compute Weighted Variance from Covariance Matrix
@@ -141,6 +193,8 @@ calculate_composite_coefficients <- function(vc, n, weights, object, error = NUL
   }
 
   components <- unique(vc$component)
+  error_info <- classify_error_components(components, universe_spec, error_spec,
+    parse_specification(aggregation))
 
   # Universe score variance must use G-study (unscaled) variance components.
   # When vc contains d_vc (D-study scaled), we temporarily swap var/unscaled.
@@ -183,12 +237,7 @@ calculate_composite_coefficients <- function(vc, n, weights, object, error = NUL
     dim_g <- vapply(dimensions, function(d) {
       vc_d <- vc[vc$dim == d, , drop = FALSE]
       uni_d <- sum(vc_d[[uni_var_col]][vc_d$component %in% universe_spec], na.rm = TRUE)
-      rel_comps <- vc_d$component[sapply(vc_d$component, function(c) {
-        if (c %in% universe_spec) return(FALSE)
-        if (c == "Residual") return(TRUE)
-        facets <- parse_component_facets(c)
-        any(universe_spec %in% facets)
-      })]
+      rel_comps <- components[error_info$is_relative_error]
       err_rel_d <- sum(vc_d[[err_var_col]][vc_d$component %in% rel_comps], na.rm = TRUE)
       g_d <- if ((uni_d + err_rel_d) > 0) uni_d / (uni_d + err_rel_d) else NA_real_
       g_d
@@ -198,7 +247,7 @@ calculate_composite_coefficients <- function(vc, n, weights, object, error = NUL
     dim_phi <- vapply(dimensions, function(d) {
       vc_d <- vc[vc$dim == d, , drop = FALSE]
       uni_d <- sum(vc_d[[uni_var_col]][vc_d$component %in% universe_spec], na.rm = TRUE)
-      all_comps <- vc_d$component[!(vc_d$component %in% universe_spec)]
+      all_comps <- components[error_info$is_absolute_error]
       err_abs_d <- sum(vc_d[[err_var_col]][vc_d$component %in% all_comps], na.rm = TRUE)
       phi_d <- if ((uni_d + err_abs_d) > 0) uni_d / (uni_d + err_abs_d) else NA_real_
       phi_d
@@ -235,14 +284,9 @@ calculate_composite_coefficients <- function(vc, n, weights, object, error = NUL
       cov_mat <- build_component_covariance_matrix(
         vc, comp, dimensions, correlations, scale_factor = 1
       )
-      # All non-universe components contribute to absolute error
-      Sigma_obs_abs <- Sigma_obs_abs + cov_mat
-      # Only relative error components contribute to relative error
-      is_rel <- comp == "Residual" || {
-        facets <- parse_component_facets(comp)
-        any(universe_spec %in% facets)
-      }
-      if (is_rel) {
+      idx <- match(comp, components)
+      if (error_info$is_absolute_error[idx]) Sigma_obs_abs <- Sigma_obs_abs + cov_mat
+      if (error_info$is_relative_error[idx]) {
         Sigma_obs_rel <- Sigma_obs_rel + cov_mat
       }
     }
@@ -257,8 +301,15 @@ calculate_composite_coefficients <- function(vc, n, weights, object, error = NUL
     S_rel_inv <- tryCatch(solve(Sigma_obs_rel), error = function(e) NULL)
     S_abs_inv <- tryCatch(solve(Sigma_obs_abs), error = function(e) NULL)
 
+    tr_tau <- sum(diag(Sigma_tau))
+    prmse_mv_rel <- NA_real_
+    prmse_mv_abs <- NA_real_
+
     if (!is.null(S_rel_inv)) {
       T_S_rel_T <- Sigma_tau %*% S_rel_inv %*% Sigma_tau
+      if (is.finite(tr_tau) && tr_tau > 0) {
+        prmse_mv_rel <- sum(diag(T_S_rel_T)) / tr_tau
+      }
       for (i in seq_along(dimensions)) {
         d <- dimensions[i]
         var_tau_d <- Sigma_tau[i, i]
@@ -270,6 +321,9 @@ calculate_composite_coefficients <- function(vc, n, weights, object, error = NUL
 
     if (!is.null(S_abs_inv)) {
       T_S_abs_T <- Sigma_tau %*% S_abs_inv %*% Sigma_tau
+      if (is.finite(tr_tau) && tr_tau > 0) {
+        prmse_mv_abs <- sum(diag(T_S_abs_T)) / tr_tau
+      }
       for (i in seq_along(dimensions)) {
         d <- dimensions[i]
         var_tau_d <- Sigma_tau[i, i]
@@ -326,6 +380,8 @@ calculate_composite_coefficients <- function(vc, n, weights, object, error = NUL
       )
     })
     names(per_subscale_var) <- dimensions
+    attr(per_subscale_var, "prmse_mv_rel") <- prmse_mv_rel
+    attr(per_subscale_var, "prmse_mv_abs") <- prmse_mv_abs
   }
 
   result <- data.frame(
@@ -341,11 +397,22 @@ calculate_composite_coefficients <- function(vc, n, weights, object, error = NUL
   )
 
   if (!is.null(cut_score) && !is.null(mu_y)) {
-    mu_y_weighted <- sum(weights * sapply(dimensions, function(d) {
-      if (is.list(mu_y)) mu_y[[d]] else mu_y
-    }))
-    adjustment <- (mu_y_weighted - cut_score)^2
-    result$phi_cut <- (uni_composite + adjustment) / (uni_composite + sigma2_delta_abs_composite + adjustment)
+    comp_cut <- cut_score_for_composite(cut_score, dimensions, weights)
+    if (!is.null(comp_cut) && !is.na(comp_cut)) {
+      mu_y_vals <- vapply(dimensions, function(d) {
+        val <- if (is.list(mu_y)) mu_y[[d]] else mu_y
+        if (is.null(val)) NA_real_ else as.numeric(val)
+      }, numeric(1))
+      if (all(is.finite(mu_y_vals))) {
+        mu_y_weighted <- sum(weights[dimensions] * mu_y_vals)
+        adjustment <- (mu_y_weighted - comp_cut)^2
+        result$phi_cut <- (uni_composite + adjustment) / (uni_composite + sigma2_delta_abs_composite + adjustment)
+      } else {
+        result$phi_cut <- NA_real_
+      }
+    } else {
+      result$phi_cut <- NA_real_
+    }
   }
 
   list(
@@ -363,7 +430,9 @@ calculate_composite_coefficients <- function(vc, n, weights, object, error = NUL
 #' @param vc_draws Named list (by dimension) of named lists (by component) of variance draws
 #' @param cov_draws Named list from extract_covariance_draws()
 #' @param weights Named numeric vector of weights (names = dimensions)
-#' @param scale_factor Factor to scale variances and covariances (for D-study scaling)
+#' @param scale_factor Divisor for D-study variances. May be a scalar, a vector
+#'   named by dimension, or a list of such divisors named by component.
+#'   Cross-dimension covariances use the geometric mean of the two divisors.
 #'
 #' @return Named list (by component) of posterior draws for composite variance
 #'
@@ -384,6 +453,15 @@ calculate_composite_variance_draws <- function(vc_draws, cov_draws, weights, sca
     stop("weights names must match dimensions in vc_draws", call. = FALSE)
   }
 
+  # Reorder weights into `dimensions` order. sigma_mat rows/cols below are indexed
+  # by `dimensions`, so an unordered `weights` would otherwise pair each weight
+  # with the wrong dimension in t(weights) %*% sigma_mat %*% weights.
+  if (!is.null(names(weights))) {
+    weights <- weights[dimensions]
+  } else {
+    names(weights) <- dimensions
+  }
+
   # Check vc_draws structure
   first_dim <- vc_draws[[1]]
   if (!is.list(first_dim) || length(first_dim) == 0) {
@@ -398,52 +476,28 @@ calculate_composite_variance_draws <- function(vc_draws, cov_draws, weights, sca
   composite_draws <- list()
 
   for (comp in components) {
-    comp_draws <- numeric(n_draws)
-
-    # Get variance draws for each dimension
-    var_draws_list <- list()
-    for (d in dimensions) {
-      var_draws_list[[d]] <- vc_draws[[d]][[comp]] / scale_factor
+    factor <- if (is.list(scale_factor)) scale_factor[[comp]] else scale_factor
+    divisors <- if (length(factor) == 1) {
+      stats::setNames(rep(factor, n_dim), dimensions)
+    } else {
+      factor[dimensions]
     }
-
-    # For each posterior draw, compute w' * Sigma * w
-    for (draw_idx in 1:n_draws) {
-      # Build covariance matrix for this draw
-      sigma_mat <- matrix(0, n_dim, n_dim)
-      rownames(sigma_mat) <- dimensions
-      colnames(sigma_mat) <- dimensions
-
-      for (i in 1:n_dim) {
-        sigma_mat[i, i] <- var_draws_list[[dimensions[i]]][draw_idx]
-      }
-
-      # Add off-diagonal covariances
-      cov_list <- NULL
-      if (comp == "Residual") {
-        cov_list <- cov_draws$residual
-      } else if (comp %in% names(cov_draws$random_effect)) {
-        cov_list <- cov_draws$random_effect[[comp]]
-      }
-
-      if (!is.null(cov_list) && n_dim > 1) {
-        # Resolve each unordered pair once via the robust resolver (handles
-        # key ordering and "_" inside dimension names)
-        for (a in seq_len(n_dim - 1)) {
-          for (b in seq(a + 1, n_dim)) {
-            pair_draws <- resolve_cov_draws(cov_list, dimensions[a], dimensions[b])
-            if (!is.null(pair_draws)) {
-              cov_val <- pair_draws[draw_idx] / scale_factor
-              sigma_mat[a, b] <- cov_val
-              sigma_mat[b, a] <- cov_val
-            }
+    comp_draws <- numeric(n_draws)
+    for (d in dimensions) {
+      comp_draws <- comp_draws + weights[[d]]^2 * vc_draws[[d]][[comp]] / divisors[[d]]
+    }
+    cov_list <- if (comp == "Residual") cov_draws$residual else cov_draws$random_effect[[comp]]
+    if (!is.null(cov_list) && n_dim > 1) {
+      for (a in seq_len(n_dim - 1)) {
+        for (b in seq(a + 1, n_dim)) {
+          pair_draws <- resolve_cov_draws(cov_list, dimensions[a], dimensions[b])
+          if (!is.null(pair_draws)) {
+            divisor <- sqrt(divisors[[a]] * divisors[[b]])
+            comp_draws <- comp_draws + 2 * weights[[a]] * weights[[b]] * pair_draws / divisor
           }
         }
       }
-
-      # Compute weighted variance: t(weights) %*% sigma_mat %*% weights
-      comp_draws[draw_idx] <- as.numeric(t(weights) %*% sigma_mat %*% weights)
     }
-
     composite_draws[[comp]] <- comp_draws
   }
 
@@ -461,6 +515,7 @@ calculate_composite_variance_draws <- function(vc_draws, cov_draws, weights, sca
 #' @param n Sample sizes (named list)
 #' @param object Object specification
 #' @param n_provided Whether n was provided
+#' @param scale_factors Optional per-component divisors, scalar or named by dimension.
 #'
 #' @return List with:
 #'   \describe{
@@ -469,31 +524,24 @@ calculate_composite_variance_draws <- function(vc_draws, cov_draws, weights, sca
 #'   }
 #'
 #' @keywords internal
-calculate_dstudy_variance_composite <- function(vc_draws, cov_draws, weights, n, object, n_provided, residual_is = NULL) {
+calculate_dstudy_variance_composite <- function(vc_draws, cov_draws, weights, n, object, n_provided, residual_is = NULL, scale_factors = NULL, nested_info = NULL) {
   dimensions <- names(weights)
   components <- names(vc_draws[[1]])
 
   object_spec <- parse_specification(object)
 
-  composite_draws <- list()
+  if (is.null(scale_factors)) {
+    scale_factors <- as.list(compute_component_divisors(components, n, object_spec,
+      residual_is = residual_is, nested_info = nested_info))
+  }
+  composite_draws <- calculate_composite_variance_draws(vc_draws, cov_draws, weights, scale_factors)
+  unscaled_draws <- calculate_composite_variance_draws(vc_draws, cov_draws, weights)
   composite_summaries <- list()
 
   for (comp in components) {
-    scale_factor <- compute_component_scale_factor(
-      comp, n, object_spec, n_provided, residual_is = residual_is
-    )
-
-    comp_draws <- calculate_composite_variance_draws(
-      vc_draws, cov_draws, weights, scale_factor
-    )
-
-    composite_draws[[comp]] <- comp_draws[[comp]]
-
-    var_scaled_mean <- mean(comp_draws[[comp]], na.rm = TRUE)
-    var_se <- sd(comp_draws[[comp]], na.rm = TRUE)
-
-    # Unscaled = scaled * scale_factor (reverse the D-study scaling)
-    var_unscaled_mean <- var_scaled_mean * scale_factor
+    var_scaled_mean <- mean(composite_draws[[comp]], na.rm = TRUE)
+    var_se <- sd(composite_draws[[comp]], na.rm = TRUE)
+    var_unscaled_mean <- mean(unscaled_draws[[comp]], na.rm = TRUE)
 
     composite_summaries[[comp]] <- list(
       var_scaled = var_scaled_mean,
@@ -523,6 +571,73 @@ calculate_dstudy_variance_composite <- function(vc_draws, cov_draws, weights, n,
   )
 }
 
+#' Build Composite Variance Components Table from Point Estimates
+#'
+#' Computes composite unscaled and scaled variance rows (with within-Composite
+#' percentages) matching [calculate_dstudy_variance_composite()] so non-posterior
+#' multivariate D-studies expose the same `Composite` rows in `variance_components`.
+#'
+#' @param d_vc Scaled D-study variance components tibble (with `dim`, `component`,
+#'   `var_unscaled`, `var_scaled`, and optionally `var`).
+#' @param dimensions Character vector of dimension names.
+#' @param weights Named numeric vector of weights.
+#' @param correlations Optional G-study correlations/covariances list.
+#' @return A tibble of `Composite` variance component rows matching `d_vc` columns.
+#' @keywords internal
+build_composite_vc_from_point <- function(d_vc, dimensions, weights, correlations = NULL) {
+  if (is.null(d_vc) || !"dim" %in% names(d_vc) || length(dimensions) <= 1) {
+    return(NULL)
+  }
+
+  base_vc <- d_vc[d_vc$dim != "Composite", , drop = FALSE]
+  components <- unique(base_vc$component)
+  if (length(components) == 0) {
+    return(NULL)
+  }
+
+  vc_unscaled <- base_vc
+  vc_unscaled$var <- if ("var_unscaled" %in% names(base_vc)) base_vc$var_unscaled else base_vc$var
+
+  vc_scaled <- base_vc
+  vc_scaled$var <- if ("var_scaled" %in% names(base_vc)) base_vc$var_scaled else base_vc$var
+
+  w <- weights[dimensions]
+  unscaled_vals <- vapply(components, function(comp) {
+    cov_mat <- build_component_covariance_matrix(
+      vc_unscaled, comp, dimensions, correlations,
+      scale_factor = 1,
+      cov_scale_factor = stats::setNames(rep(1, length(dimensions)), dimensions)
+    )
+    compute_weighted_variance(cov_mat, w)
+  }, numeric(1))
+
+  scaled_vals <- vapply(components, function(comp) {
+    cov_mat <- build_component_covariance_matrix(
+      vc_scaled, comp, dimensions, correlations,
+      scale_factor = 1
+    )
+    compute_weighted_variance(cov_mat, w)
+  }, numeric(1))
+
+  total_unscaled <- sum(unscaled_vals, na.rm = TRUE)
+  total_scaled <- sum(scaled_vals, na.rm = TRUE)
+
+  out <- tibble::tibble(
+    component = components,
+    dim = "Composite",
+    var_unscaled = unname(unscaled_vals),
+    var_scaled = unname(scaled_vals),
+    pct_unscaled = if (is.finite(total_unscaled) && total_unscaled > 0) (unname(unscaled_vals) / total_unscaled) * 100 else NA_real_,
+    pct_scaled = if (is.finite(total_scaled) && total_scaled > 0) (unname(scaled_vals) / total_scaled) * 100 else NA_real_
+  )
+
+  if ("var" %in% names(base_vc)) {
+    out$var <- out$var_scaled
+  }
+
+  out[, intersect(names(base_vc), names(out)), drop = FALSE]
+}
+
 #' Compute Composite Error Variance
 #'
 #' Calculates the composite relative or absolute error variance by summing
@@ -537,7 +652,8 @@ calculate_dstudy_variance_composite <- function(vc_draws, cov_draws, weights, n,
 #' @param aggregation Optional aggregation specification
 #' @param residual_is Optional residual specification
 #' @param error_type Either "relative" or "absolute"
-#' @param scale_factor Factor by which to scale covariances
+#' @param n Optional named list or vector of D-study sample sizes
+#' @param object_spec Optional object-of-measurement specification
 #'
 #' @return The composite error variance as a numeric scalar
 #'
@@ -545,24 +661,10 @@ calculate_dstudy_variance_composite <- function(vc_draws, cov_draws, weights, n,
 compute_composite_error_variance <- function(vc, dimensions, weights, correlations, universe_spec, error_spec, aggregation, residual_is, error_type, n = NULL, object_spec = NULL) {
   components <- unique(vc$component)
 
-  if (!is.null(error_spec)) {
-    error_components <- error_spec
-  } else {
-    if (error_type == "relative") {
-      # Multivariate vc has one row per (component, dim); dedupe by component name
-      # so we don't double-count per-dim entries.
-      error_components <- unique(vc$component[
-        sapply(vc$component, function(comp) {
-          if (comp == "Residual") return(TRUE)
-          if (comp %in% universe_spec) return(FALSE)
-          facets <- parse_component_facets(comp)
-          any(universe_spec %in% facets)
-        })
-      ])
-    } else {
-      error_components <- setdiff(components, universe_spec)
-    }
-  }
+  classification <- classify_error_components(components, universe_spec, error_spec,
+    parse_specification(aggregation))
+  mask <- if (error_type == "relative") classification$is_relative_error else classification$is_absolute_error
+  error_components <- components[mask]
 
   total_error <- 0
   for (comp in error_components) {
@@ -618,23 +720,13 @@ calculate_composite_coefficients_from_draws <- function(vc_draws, cov_draws,
 
   error_info <- classify_error_components(components, universe_spec, error_spec, agg_facets)
 
-  composite_variance_draws <- list()
-  for (comp in components) {
-    scale_factor <- scale_factors[[comp]]
-    composite_variance_draws[[comp]] <- calculate_composite_variance_draws(
-      vc_draws, cov_draws, weights, scale_factor
-    )[[comp]]
-  }
-
-  # Universe score variance must use G-study (unscaled) variance.
-  # composite_variance_draws[[comp]] = t(w) * (vc_draws/sf) * w, already scaled.
-  # To get unscaled: multiply by scale_factor to undo the division.
+  composite_variance_draws <- calculate_composite_variance_draws(
+    vc_draws, cov_draws, weights, scale_factor = scale_factors)
+  unscaled_composite <- calculate_composite_variance_draws(vc_draws, cov_draws, weights)
+  # Universe components remain unscaled even with unequal per-dimension sizes.
   uni_draws <- rep(0, n_draws)
-  for (comp in universe_spec) {
-    if (comp %in% components) {
-      scale_factor <- scale_factors[[comp]]
-      uni_draws <- uni_draws + composite_variance_draws[[comp]] * scale_factor
-    }
+  for (comp in intersect(universe_spec, components)) {
+    uni_draws <- uni_draws + unscaled_composite[[comp]]
   }
 
   sigma2_delta_draws <- rep(0, n_draws)
@@ -671,18 +763,16 @@ calculate_composite_coefficients_from_draws <- function(vc_draws, cov_draws,
       err_abs_d <- rep(0, n_draws)
       for (comp in components) {
         sf <- scale_factors[[comp]]
+        if (length(sf) > 1) sf <- sf[[d]]
         if (comp %in% universe_spec) {
           # Universe components: use G-study (unscaled) variance
           uni_d <- uni_d + vc_draws[[d]][[comp]]
         } else {
           # Error components: use D-study (scaled) variance
           v <- vc_draws[[d]][[comp]] / sf
-          err_abs_d <- err_abs_d + v
-          is_rel <- comp == "Residual" || grepl("^Residual", comp) || {
-            facets <- parse_component_facets(comp)
-            any(universe_spec %in% facets)
-          }
-          if (is_rel) err_rel_d <- err_rel_d + v
+          idx <- match(comp, components)
+          if (error_info$is_absolute_error[idx]) err_abs_d <- err_abs_d + v
+          if (error_info$is_relative_error[idx]) err_rel_d <- err_rel_d + v
         }
       }
       denom_rel <- uni_d + err_rel_d
@@ -708,6 +798,8 @@ calculate_composite_coefficients_from_draws <- function(vc_draws, cov_draws,
 
         for (comp in components) {
           sf <- scale_factors[[comp]]
+          if (length(sf) > 1) sf <- sqrt(sf[[d1]] * sf[[d2]])
+          if (comp %in% universe_spec) sf <- 1
 
           # Determine covariance list for off-diagonal elements
           cov_list <- NULL
@@ -774,12 +866,23 @@ calculate_composite_coefficients_from_draws <- function(vc_draws, cov_draws,
 
   phi_cut_draws <- NULL
   if (!is.null(cut_score) && !is.null(mu_y)) {
-    mu_y_weighted <- sum(weights * sapply(dimensions, function(d) {
-      if (is.list(mu_y)) mu_y[[d]] else mu_y
-    }))
-    adjustment <- (mu_y_weighted - cut_score)^2
-    phi_cut_draws <- (uni_draws + adjustment) / (uni_draws + sigma2_delta_abs_draws + adjustment)
-    phi_cut_draws[is.nan(phi_cut_draws) | is.infinite(phi_cut_draws)] <- NA
+    comp_cut <- cut_score_for_composite(cut_score, dimensions, weights)
+    if (!is.null(comp_cut) && !is.na(comp_cut)) {
+      mu_y_vals <- vapply(dimensions, function(d) {
+        val <- if (is.list(mu_y)) mu_y[[d]] else mu_y
+        if (is.null(val)) NA_real_ else as.numeric(val)
+      }, numeric(1))
+      if (all(is.finite(mu_y_vals))) {
+        mu_y_weighted <- sum(weights[dimensions] * mu_y_vals)
+        adjustment <- (mu_y_weighted - comp_cut)^2
+        phi_cut_draws <- (uni_draws + adjustment) / (uni_draws + sigma2_delta_abs_draws + adjustment)
+        phi_cut_draws[is.nan(phi_cut_draws) | is.infinite(phi_cut_draws)] <- NA_real_
+      } else {
+        phi_cut_draws <- rep(NA_real_, n_draws)
+      }
+    } else {
+      phi_cut_draws <- rep(NA_real_, n_draws)
+    }
   }
 
   summary_df <- data.frame(
@@ -795,7 +898,7 @@ calculate_composite_coefficients_from_draws <- function(vc_draws, cov_draws,
   )
 
   if (!is.null(cut_score)) {
-    summary_df$phi_cut <- mean(phi_cut_draws, na.rm = TRUE)
+    summary_df$phi_cut <- if (all(is.na(phi_cut_draws))) NA_real_ else mean(phi_cut_draws, na.rm = TRUE)
   }
 
   if (!is.null(ci)) {
@@ -808,8 +911,13 @@ calculate_composite_coefficients_from_draws <- function(vc_draws, cov_draws,
       summary_df$phi_UL <- quantile(phi_draws, probs[2], na.rm = TRUE)
     }
     if ("phi-cut" %in% ci && !is.null(cut_score)) {
-      summary_df$phi_cut_LL <- quantile(phi_cut_draws, probs[1], na.rm = TRUE)
-      summary_df$phi_cut_UL <- quantile(phi_cut_draws, probs[2], na.rm = TRUE)
+      if (all(is.na(phi_cut_draws))) {
+        summary_df$phi_cut_LL <- NA_real_
+        summary_df$phi_cut_UL <- NA_real_
+      } else {
+        summary_df$phi_cut_LL <- quantile(phi_cut_draws, probs[1], na.rm = TRUE)
+        summary_df$phi_cut_UL <- quantile(phi_cut_draws, probs[2], na.rm = TRUE)
+      }
     }
   }
 

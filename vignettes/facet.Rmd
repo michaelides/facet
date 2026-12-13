@@ -65,7 +65,8 @@ plot(g_obj)
 A Decision (D) study calculates the dependability of your measurement design. You can project how changing the sample sizes of your facets impacts reliability.
 
 ```{r dstudy}
-# Project a design with 3 Tasks and 4 Raters
+# Project a design with 3 Tasks and 4 Raters per Task (12 raters total;
+# for nested facets, n specifies levels per nesting unit, i.e., Brennan's n'_r)
 d_obj <- dstudy(g_obj, n = list(Task = 3, Rater = 4))
 
 print(d_obj)

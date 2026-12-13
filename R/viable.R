@@ -2,19 +2,30 @@
 #'
 #' @keywords internal
 # NOTE: 3-D array indexing (n_draws × k × k) repeated 4 places; centralize when a second multivariate weight-optimization caller shows up.
-recalculate_var_with_weights <- function(dstudy_obj, weights, dims, ci, probs, n = NULL) {
+recalculate_var_with_weights <- function(dstudy_obj, weights, dims, ci, probs, n = NULL,
+                                         include_composite = TRUE, include_profile = TRUE) {
 
   gstudy_obj <- dstudy_obj$gstudy
   dimensions <- dims
+  if (is.null(names(weights))) {
+    names(weights) <- dimensions
+  } else if (all(dimensions %in% names(weights))) {
+    weights <- weights[dimensions]
+  }
   universe_spec <- dstudy_obj$universe
   error_spec <- dstudy_obj$error
   object_spec <- dstudy_obj$object
 
   is_aov <- inherits(gstudy_obj$model, "aovfit")
+  n_per_dim <- if (is.null(n)) dstudy_obj$n_per_dim else NULL
+  if (is_aov && !is.null(ci)) {
+    warning("Credible intervals are only available for brms estimator; returning point estimates.", call. = FALSE)
+    ci <- NULL
+  }
 
   if (is.null(n)) {
     if (isTRUE(dstudy_obj$is_sweep)) {
-      n <- as.list(gstudy_obj$facet_n)
+      n <- extract_sample_sizes(gstudy_obj)
     } else {
       n <- dstudy_obj$n
     }
@@ -36,7 +47,8 @@ recalculate_var_with_weights <- function(dstudy_obj, weights, dims, ci, probs, n
   error_info <- classify_error_components(
     components = components,
     universe_spec = universe_spec,
-    error_spec = error_spec
+    error_spec = error_spec,
+    agg_facets = parse_specification(dstudy_obj$aggregation)
   )
 
   n_dims <- length(dimensions)
@@ -48,7 +60,9 @@ recalculate_var_with_weights <- function(dstudy_obj, weights, dims, ci, probs, n
   }
   scale_factors <- compute_scale_factors_for_viable(
     components, n, universe_spec, object_spec,
-    residual_is = residual_for_scale
+    residual_is = residual_for_scale, aggregation = dstudy_obj$aggregation,
+    facet_n = unlist(extract_sample_sizes(gstudy_obj)), dimensions = dimensions,
+    n_per_dim = n_per_dim, nested_info = extract_nested_info(gstudy_obj)
   )
 
   # Construct covariance arrays for Haberman formula
@@ -67,6 +81,7 @@ recalculate_var_with_weights <- function(dstudy_obj, weights, dims, ci, probs, n
       for (comp_idx in seq_along(components)) {
         comp <- components[comp_idx]
         sf <- scale_factors[[comp]]
+        if (length(sf) > 1) sf <- sqrt(sf[[d1]] * sf[[d2]])
 
         # Determine covariance list for off-diagonal elements
         cov_list <- NULL
@@ -144,12 +159,16 @@ recalculate_var_with_weights <- function(dstudy_obj, weights, dims, ci, probs, n
     prmse_s_rel = c(colMeans(var_result$prmse_s_rel, na.rm = TRUE), mean(g_draws, na.rm = TRUE)),
     prmse_s_abs = c(colMeans(var_result$prmse_s_abs, na.rm = TRUE), mean(phi_draws, na.rm = TRUE)),
     prmse_c_rel = c(colMeans(var_result$prmse_c_rel, na.rm = TRUE), 1.0),
-    prmse_c_abs = c(colMeans(var_result$prmse_c_abs, na.rm = TRUE), 1.0),
-    prmse_p_rel = c(colMeans(var_result$prmse_p_rel, na.rm = TRUE), mean(var_result$prmse_mv_rel, na.rm = TRUE)),
-    prmse_p_abs = c(colMeans(var_result$prmse_p_abs, na.rm = TRUE), mean(var_result$prmse_mv_abs, na.rm = TRUE)),
-    var_rel = c(colMeans(var_result$var_rel, na.rm = TRUE), 1.0),
-    var_abs = c(colMeans(var_result$var_abs, na.rm = TRUE), 1.0)
+    prmse_c_abs = c(colMeans(var_result$prmse_c_abs, na.rm = TRUE), 1.0)
   )
+
+  if (include_profile) {
+    base_cols$prmse_p_rel <- c(colMeans(var_result$prmse_p_rel, na.rm = TRUE), mean(var_result$prmse_mv_rel, na.rm = TRUE))
+    base_cols$prmse_p_abs <- c(colMeans(var_result$prmse_p_abs, na.rm = TRUE), mean(var_result$prmse_mv_abs, na.rm = TRUE))
+  }
+
+  base_cols$var_rel <- c(colMeans(var_result$var_rel, na.rm = TRUE), 1.0)
+  base_cols$var_abs <- c(colMeans(var_result$var_abs, na.rm = TRUE), 1.0)
 
   if (!is.null(ci)) {
     if ("prmse" %in% ci) {
@@ -161,9 +180,15 @@ recalculate_var_with_weights <- function(dstudy_obj, weights, dims, ci, probs, n
 
       base_cols$prmse_c_rel_LL <- c(apply(var_result$prmse_c_rel, 2, quantile, probs = probs[1], na.rm = TRUE), unname(1.0))
       base_cols$prmse_c_rel_UL <- c(apply(var_result$prmse_c_rel, 2, quantile, probs = probs[2], na.rm = TRUE), unname(1.0))
+      base_cols$prmse_c_abs_LL <- c(apply(var_result$prmse_c_abs, 2, quantile, probs = probs[1], na.rm = TRUE), unname(1.0))
+      base_cols$prmse_c_abs_UL <- c(apply(var_result$prmse_c_abs, 2, quantile, probs = probs[2], na.rm = TRUE), unname(1.0))
 
-      base_cols$prmse_p_rel_LL <- c(apply(var_result$prmse_p_rel, 2, quantile, probs = probs[1], na.rm = TRUE), quantile(var_result$prmse_mv_rel, probs[1], na.rm = TRUE))
-      base_cols$prmse_p_rel_UL <- c(apply(var_result$prmse_p_rel, 2, quantile, probs = probs[2], na.rm = TRUE), quantile(var_result$prmse_mv_rel, probs[2], na.rm = TRUE))
+      if (include_profile) {
+        base_cols$prmse_p_rel_LL <- c(apply(var_result$prmse_p_rel, 2, quantile, probs = probs[1], na.rm = TRUE), quantile(var_result$prmse_mv_rel, probs[1], na.rm = TRUE))
+        base_cols$prmse_p_rel_UL <- c(apply(var_result$prmse_p_rel, 2, quantile, probs = probs[2], na.rm = TRUE), quantile(var_result$prmse_mv_rel, probs[2], na.rm = TRUE))
+        base_cols$prmse_p_abs_LL <- c(apply(var_result$prmse_p_abs, 2, quantile, probs = probs[1], na.rm = TRUE), quantile(var_result$prmse_mv_abs, probs[1], na.rm = TRUE))
+        base_cols$prmse_p_abs_UL <- c(apply(var_result$prmse_p_abs, 2, quantile, probs = probs[2], na.rm = TRUE), quantile(var_result$prmse_mv_abs, probs[2], na.rm = TRUE))
+      }
     }
     if ("var" %in% ci) {
       base_cols$var_rel_LL <- c(apply(var_result$var_rel, 2, quantile, probs = probs[1], na.rm = TRUE), unname(1.0))
@@ -173,7 +198,29 @@ recalculate_var_with_weights <- function(dstudy_obj, weights, dims, ci, probs, n
     }
   }
 
-  tibble::as_tibble(base_cols)
+  base_cols <- lapply(base_cols, unname)
+  out <- tibble::as_tibble(base_cols)
+  if (!isTRUE(include_composite)) {
+    out <- out[out$dim != "Composite", , drop = FALSE]
+  }
+
+  if (is_aov || is.null(ci)) {
+    attr(out, "prmse_mv_rel") <- c(mean = mean(var_result$prmse_mv_rel, na.rm = TRUE), LL = NA_real_, UL = NA_real_)
+    attr(out, "prmse_mv_abs") <- c(mean = mean(var_result$prmse_mv_abs, na.rm = TRUE), LL = NA_real_, UL = NA_real_)
+  } else {
+    attr(out, "prmse_mv_rel") <- c(
+      mean = mean(var_result$prmse_mv_rel, na.rm = TRUE),
+      LL = unname(quantile(var_result$prmse_mv_rel, probs = probs[1], na.rm = TRUE)),
+      UL = unname(quantile(var_result$prmse_mv_rel, probs = probs[2], na.rm = TRUE))
+    )
+    attr(out, "prmse_mv_abs") <- c(
+      mean = mean(var_result$prmse_mv_abs, na.rm = TRUE),
+      LL = unname(quantile(var_result$prmse_mv_abs, probs = probs[1], na.rm = TRUE)),
+      UL = unname(quantile(var_result$prmse_mv_abs, probs = probs[2], na.rm = TRUE))
+    )
+  }
+
+  out
 }
 
 #' Compute Scale Factors for Viable Recalculation
@@ -191,39 +238,37 @@ recalculate_var_with_weights <- function(dstudy_obj, weights, dims, ci, probs, n
 #' @param object_spec Object of measurement specification
 #' @param residual_is Character string specifying residual composition
 #'   (e.g., "Person:Rater"). Used only when `comp == "Residual"`.
+#' @param aggregation Optional aggregation facets.
+#' @param facet_n G-study facet sizes used for omitted aggregation sizes.
+#' @param dimensions Optional dimension names for dimension-specific divisors.
+#' @param n_per_dim Optional resolved dimension-specific sample sizes.
 #' @keywords internal
-compute_scale_factors_for_viable <- function(components, n, universe_spec, object_spec, residual_is = NULL) {
-  scale_factors <- list()
-
-  for (comp in components) {
-    if (comp %in% universe_spec) {
-      scale_factors[[comp]] <- 1
-    } else if (comp == "Residual") {
-      scale_factors[[comp]] <- compute_residual_divisor(residual_is, n, object_spec)
-    } else {
-      facets <- parse_component_facets(comp)
-      sf <- 1
-      for (facet in facets) {
-        if (facet %in% names(n) && !(facet %in% object_spec)) {
-          sf <- sf * n[[facet]]
-        }
-      }
-      scale_factors[[comp]] <- sf
+compute_scale_factors_for_viable <- function(components, n, universe_spec, object_spec,
+  residual_is = NULL, aggregation = NULL, facet_n = NULL, dimensions = NULL, n_per_dim = NULL,
+  nested_info = NULL) {
+  stats::setNames(lapply(components, function(comp) {
+    if (comp %in% universe_spec) return(1)
+    factor_for <- function(n_current) {
+      unname(compute_component_divisors(comp, n_current, object_spec,
+        aggregation = aggregation, residual_is = residual_is, facet_n = facet_n,
+        nested_info = nested_info))
     }
-  }
-
-  scale_factors
+    if (is.null(dimensions)) return(factor_for(n))
+    stats::setNames(vapply(dimensions, function(d) {
+      factor_for(resolve_dim_n(d, n_per_dim, n))
+    }, numeric(1)), dimensions)
+  }), components)
 }
 
 #' Extract Variance Draws from G-Study for Viable Recalculation
 #'
 #' @param gstudy_obj A gstudy object
-#' @param n_draws Number of pseudo-draws to generate for aov estimator
+#' @param n_draws Retained for compatibility; brms uses its stored posterior draws.
 #' @keywords internal
 extract_variance_draws_from_gstudy <- function(gstudy_obj, n_draws = 1000) {
 
   if (inherits(gstudy_obj$model, "brmsfit")) {
-    draws <- as_draws_matrix(gstudy_obj$model)
+    draws <- posterior::as_draws_matrix(gstudy_obj$model)
     extract_variance_draws(gstudy_obj, draws)
   } else if (inherits(gstudy_obj$model, "aovfit")) {
     stop("aov estimator should use generate_aov_variance_and_covariance_draws() directly", call. = FALSE)
@@ -232,16 +277,21 @@ extract_variance_draws_from_gstudy <- function(gstudy_obj, n_draws = 1000) {
   }
 }
 
-#' Generate Variance and Covariance Draws from aov Point Estimates
+#' Represent ANOVA Point Estimates in Draw-Shaped Form
 #'
-#' Uses variance estimates and SEs to generate normal pseudo-posterior draws,
-#' and converts correlation draws to covariance draws.
+#' Replicates point estimates for the common weighted-coefficient interface.
+#' ANOVA optimization is deterministic; these are not posterior draws and must
+#' not be used to manufacture uncertainty intervals.
 #'
-#' @param gstudy_obj A gstudy object with aov estimator
-#' @param n_draws Number of pseudo-draws to generate (default 1000)
+#' @param gstudy_obj A gstudy object with aov estimator.
+#' @param n_draws Number of identical point-estimate copies (default 1).
 #'
 #' @keywords internal
-generate_aov_variance_and_covariance_draws <- function(gstudy_obj, n_draws = 1000) {
+generate_aov_variance_and_covariance_draws <- function(gstudy_obj, n_draws = 1) {
+  if (length(n_draws) != 1 || !is.numeric(n_draws) || !is.finite(n_draws) ||
+      n_draws < 1 || n_draws != floor(n_draws)) {
+    stop("n_draws must be a positive integer", call. = FALSE)
+  }
   model <- gstudy_obj$model
   vc <- model$variance_components
   dimensions <- gstudy_obj$dimensions
@@ -252,12 +302,6 @@ generate_aov_variance_and_covariance_draws <- function(gstudy_obj, n_draws = 100
   }
 
   components <- unique(vc$component)
-  k <- length(dimensions)
-
-  # Compute SE if not present: SE = sqrt(2 * MS^2 / df)
-  if (!"se" %in% names(vc)) {
-    vc$se <- ifelse(vc$df > 0, sqrt(2 * vc$ms^2 / vc$df), 0)
-  }
 
   vc_draws <- list()
   for (d in dimensions) {
@@ -265,11 +309,8 @@ generate_aov_variance_and_covariance_draws <- function(gstudy_obj, n_draws = 100
     vc_d <- vc[vc$dim == d, , drop = FALSE]
     for (comp in components) {
       var_row <- vc_d$var[vc_d$component == comp]
-      se_row <- vc_d$se[vc_d$component == comp]
-      if (length(var_row) > 0 && !is.na(var_row[1]) && var_row[1] >= 0) {
-        var_val <- var_row[1]
-        se_val <- if (length(se_row) > 0 && !is.na(se_row[1]) && se_row[1] > 0) se_row[1] else 0
-        vc_draws[[d]][[comp]] <- rnorm(n_draws, mean = var_val, sd = se_val)
+      if (length(var_row) > 0 && is.finite(var_row[1]) && var_row[1] >= 0) {
+        vc_draws[[d]][[comp]] <- rep(var_row[1], n_draws)
       } else {
         vc_draws[[d]][[comp]] <- rep(NA_real_, n_draws)
       }
@@ -302,13 +343,26 @@ generate_aov_variance_and_covariance_draws <- function(gstudy_obj, n_draws = 100
         if (!(d1 %in% dimensions) || !(d2 %in% dimensions)) next
         pair_name <- paste0(pmin(d1, d2), "_", pmax(d1, d2))
         cor_est <- row$estimate
-        cor_se <- if (!is.null(row$se)) row$se else 0
-        cor_draws <- rnorm(n_draws, mean = cor_est, sd = cor_se)
+        cor_draws <- rep(cor_est, n_draws)
         cov_draws$residual[[pair_name]] <- cov_to_draws(d1, d2, "Residual", cor_draws)
       }
     }
 
-    if (!is.null(correlations$random_effect_cor)) {
+    if (!is.null(correlations$random_effect_cov) && length(correlations$random_effect_cov) > 0) {
+      for (facet in names(correlations$random_effect_cov)) {
+        re_cov <- correlations$random_effect_cov[[facet]]
+        if (is.null(re_cov) || nrow(re_cov) == 0) next
+        cov_draws$random_effect[[facet]] <- list()
+        for (i in seq_len(nrow(re_cov))) {
+          row <- re_cov[i, ]
+          d1 <- row$dim1
+          d2 <- row$dim2
+          if (!(d1 %in% dimensions) || !(d2 %in% dimensions)) next
+          pair_name <- paste0(pmin(d1, d2), "_", pmax(d1, d2))
+          cov_draws$random_effect[[facet]][[pair_name]] <- rep(row$estimate, n_draws)
+        }
+      }
+    } else if (!is.null(correlations$random_effect_cor)) {
       for (facet in names(correlations$random_effect_cor)) {
         re_cor <- correlations$random_effect_cor[[facet]]
         if (is.null(re_cor) || nrow(re_cor) == 0) next
@@ -320,8 +374,7 @@ generate_aov_variance_and_covariance_draws <- function(gstudy_obj, n_draws = 100
           if (!(d1 %in% dimensions) || !(d2 %in% dimensions)) next
           pair_name <- paste0(pmin(d1, d2), "_", pmax(d1, d2))
           cor_est <- row$estimate
-          cor_se <- if (!is.null(row$se)) row$se else 0
-          cor_draws <- rnorm(n_draws, mean = cor_est, sd = cor_se)
+          cor_draws <- rep(cor_est, n_draws)
           cov_draws$random_effect[[facet]][[pair_name]] <- cov_to_draws(d1, d2, facet, cor_draws)
         }
       }

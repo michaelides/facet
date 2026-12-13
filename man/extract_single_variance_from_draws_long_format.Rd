@@ -12,31 +12,15 @@ extract_single_variance_from_draws_long_format(
   random_summary,
   spec_pars,
   is_mv,
-  is_log_link = FALSE
+  is_log_link = FALSE,
+  conf_level = 0.95,
+  fixed_summary = NULL,
+  draws_array = NULL
 )
-}
-\arguments{
-\item{draws}{Posterior draws matrix.}
-
-\item{grp}{Group name (facet name or "residual__").}
-
-\item{resp}{Response dimension name.}
-
-\item{type}{Component type: "main", "interaction", or "residual".}
-
-\item{random_summary}{Random effects summary from brms.}
-
-\item{spec_pars}{Special parameters summary from brms.}
-
-\item{is_mv}{Whether this is a multivariate model.}
-
-\item{is_log_link}{Whether sigma uses log link.}
-}
-\value{
-A data.frame with variance component estimates.
 }
 \description{
 Helper function to extract a single variance component from posterior draws
-for long-format multivariate models.
+for long-format multivariate models, including Rhat, Bulk_ESS, and Tail_ESS
+from brms summary tables or directly from posterior draws arrays.
 }
 \keyword{internal}

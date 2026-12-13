@@ -11,7 +11,9 @@ calculate_dstudy_variance_composite(
   n,
   object,
   n_provided,
-  residual_is = NULL
+  residual_is = NULL,
+  scale_factors = NULL,
+  nested_info = NULL
 )
 }
 \arguments{
@@ -26,6 +28,8 @@ calculate_dstudy_variance_composite(
 \item{object}{Object specification}
 
 \item{n_provided}{Whether n was provided}
+
+\item{scale_factors}{Optional per-component divisors, scalar or named by dimension.}
 }
 \value{
 List with:

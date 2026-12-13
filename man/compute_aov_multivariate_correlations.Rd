@@ -12,25 +12,17 @@ compute_aov_multivariate_correlations(
   aov_formulas,
   random_effect_cors = list(),
   compute_rescor = FALSE,
-  compute_re_cors = FALSE
+  compute_re_cors = FALSE,
+  random_facet_specs = NULL,
+  name_mapping = NULL,
+  rhs_formula = NULL,
+  ems_by_resp = NULL,
+  combined_vc = NULL,
+  conf_level = 0.95
 )
 }
-\arguments{
-\item{data}{The data frame}
-
-\item{responses}{Character vector of response variable names}
-
-\item{random_facets}{Character vector of random effect facet names}
-
-\item{aov_models}{List of fitted aov models (one per response variable)}
-
-\item{random_effect_cors}{List of random effect correlation specifications}
-
-\item{compute_rescor}{Whether to compute residual correlations}
-
-\item{compute_re_cors}{Whether to compute random effect correlations}
-}
 \description{
-Compute Correlations for Multivariate Mom Model
+Computes exact MoM residual and random effect covariances and correlations
+via polarization Mean Cross-Products on complete cases.
 }
 \keyword{internal}

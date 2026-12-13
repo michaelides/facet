@@ -36,7 +36,7 @@ calculate_coefficients_posterior <- function(gstudy_obj, n, object = NULL, unive
                                               cut_score = NULL, mu_y = NULL, ci = NULL, probs = c(0.025, 0.975),
                                               weights = NULL, n_per_dim = NULL) {
   # Extract posterior draws
-  draws <- as_draws_matrix(gstudy_obj$model)
+  draws <- posterior::as_draws_matrix(gstudy_obj$model)
 
   # Get variance component names and their draws
   vc_draws <- extract_variance_draws(gstudy_obj, draws)
@@ -98,39 +98,39 @@ calculate_coefficients_posterior <- function(gstudy_obj, n, object = NULL, unive
     # Calculate for each sweep combination
     results <- vector("list", nrow(n_grid))
     posterior_list <- vector("list", nrow(n_grid))
+    composite_list <- vector("list", nrow(n_grid))
 
+    per_dim_sweep <- is_mv && !is.null(n_per_dim) && isTRUE(n_per_dim$is_sweep)
     for (i in seq_len(nrow(n_grid))) {
-      n_current <- as.list(n_grid[i, , drop = FALSE])
+      n_columns <- if (per_dim_sweep) setdiff(names(n_grid), "dim") else names(n_grid)
+      n_current <- as.list(n_grid[i, n_columns, drop = FALSE])
       n_current <- lapply(n_current, as.numeric)
 
-      if (is_mv) {
-        # Multivariate: iterate over dimensions
-        dim_results <- vector("list", length(mv_dims))
-        names(dim_results) <- mv_dims
-        dim_posteriors <- vector("list", length(mv_dims))
-        names(dim_posteriors) <- mv_dims
+      if (is_mv && !per_dim_sweep) {
+        # A common sweep is a series of complete multivariate D-studies. Reuse
+        # the single-design posterior path so composites obey the same rules.
+        combo <- calculate_coefficients_posterior(
+          gstudy_obj, n_current, object, universe_spec, error, aggregation,
+          residual_is, n_provided = n_provided, use_scaled = use_scaled,
+          cut_score = cut_score, mu_y = mu_y, ci = ci, probs = probs,
+          weights = weights, n_per_dim = n_per_dim)
+        results[[i]] <- cbind(data.frame(n_current, check.names = FALSE), combo$coefficients)
+        posterior_list[[i]] <- combo$posterior
+        composite_list[i] <- list(combo$composite_posterior)
+        next
+      }
 
- for (d in mv_dims) {
-  # Use per-dimension sample sizes when available
-  n_dim <- n_current
-  if (!is.null(n_per_dim) && !is.null(n_per_dim$n_list[[d]])) {
-    dim_n <- n_per_dim$n_list[[d]]
-    if (is.data.frame(dim_n)) {
-      for (i in seq_len(nrow(dim_n))) {
-        f <- dim_n$facet[i]
-        if (f %in% names(n_dim)) {
-          n_dim[[f]] <- dim_n$n[i]
-        }
-      }
-    } else {
-      if (!is.null(dim_n$facet_n)) dim_n <- dim_n$facet_n
-      for (facet in names(dim_n)) {
-        if (facet %in% names(n_dim)) {
-          n_dim[[facet]] <- dim_n[[facet]]
-        }
-      }
-    }
-  }
+      if (is_mv) {
+        # Independent per-dimension sweeps evaluate only the dimension attached
+        # to this grid row; ordinary list sweeps still evaluate all dimensions.
+        current_dims <- if (per_dim_sweep) as.character(n_grid$dim[i]) else mv_dims
+        dim_results <- vector("list", length(current_dims))
+        names(dim_results) <- current_dims
+        dim_posteriors <- vector("list", length(current_dims))
+        names(dim_posteriors) <- current_dims
+
+        for (d in current_dims) {
+          n_dim <- if (per_dim_sweep) n_current else resolve_dim_n(d, n_per_dim, n_current)
 
           combo_result <- calculate_single_posterior(
             vc_draws = vc_draws[[d]],
@@ -143,7 +143,7 @@ calculate_coefficients_posterior <- function(gstudy_obj, n, object = NULL, unive
             gstudy_obj = gstudy_obj,
             n_provided = n_provided,
             use_scaled = use_scaled,
-            cut_score = cut_score,
+            cut_score = cut_score_for_dim(cut_score, d),
             mu_y = if (is.list(mu_y)) mu_y[[d]] else mu_y,
             ci = ci,
             probs = probs
@@ -192,7 +192,8 @@ calculate_coefficients_posterior <- function(gstudy_obj, n, object = NULL, unive
 
     return(list(
       coefficients = coefficients,
-      posterior = posterior_list
+      posterior = posterior_list,
+      composite_posterior = if (any(lengths(composite_list) > 0)) composite_list else NULL
     ))
   } else {
     # Single sample size
@@ -202,47 +203,26 @@ calculate_coefficients_posterior <- function(gstudy_obj, n, object = NULL, unive
       dim_posteriors <- vector("list", length(mv_dims))
       names(dim_posteriors) <- mv_dims
 
- for (d in mv_dims) {
-  # Use per-dimension sample sizes when available
-  n_dim <- n
-  if (!is.null(n_per_dim) && !is.null(n_per_dim$n_list[[d]])) {
-    dim_n <- n_per_dim$n_list[[d]]
-    # Handle different structures: sweep returns list with $facet_n,
-    # non-sweep returns a data frame or a named list
-    if (is.data.frame(dim_n)) {
-      for (i in seq_len(nrow(dim_n))) {
-        f <- dim_n$facet[i]
-        if (f %in% names(n_dim)) {
-          n_dim[[f]] <- dim_n$n[i]
-        }
-      }
-    } else {
-      if (!is.null(dim_n$facet_n)) dim_n <- dim_n$facet_n
-      for (facet in names(dim_n)) {
-        if (facet %in% names(n_dim)) {
-          n_dim[[facet]] <- dim_n[[facet]]
-        }
-      }
-    }
-  }
+      for (d in mv_dims) {
+        n_dim <- resolve_dim_n(d, n_per_dim, n)
 
-  result <- calculate_single_posterior(
-    vc_draws = vc_draws[[d]],
-    n = n_dim,
-    object_spec = object_spec,
-    universe_spec = universe_spec,
-    error_spec = error_spec,
-    agg_facets = agg_facets,
-    residual_is = residual_is,
-    gstudy_obj = gstudy_obj,
-    n_provided = n_provided,
-    use_scaled = use_scaled,
-    cut_score = cut_score,
-    mu_y = if (is.list(mu_y)) mu_y[[d]] else mu_y,
-    ci = ci,
-    probs = probs
-  )
-  dim_results[[d]] <- cbind(dim = d, result$summary)
+        result <- calculate_single_posterior(
+          vc_draws = vc_draws[[d]],
+          n = n_dim,
+          object_spec = object_spec,
+          universe_spec = universe_spec,
+          error_spec = error_spec,
+          agg_facets = agg_facets,
+          residual_is = residual_is,
+          gstudy_obj = gstudy_obj,
+          n_provided = n_provided,
+          use_scaled = use_scaled,
+          cut_score = cut_score_for_dim(cut_score, d),
+          mu_y = if (is.list(mu_y)) mu_y[[d]] else mu_y,
+          ci = ci,
+          probs = probs
+        )
+        dim_results[[d]] <- cbind(dim = d, result$summary)
         dim_posteriors[[d]] <- result$distributions
       }
 
@@ -252,6 +232,18 @@ calculate_coefficients_posterior <- function(gstudy_obj, n, object = NULL, unive
       composite_posterior <- NULL
 
       if (!is.null(cov_draws) && !is.null(weights)) {
+        components <- names(vc_draws[[1]])
+        dstudy_facet_n <- unlist(extract_sample_sizes(gstudy_obj))
+        scale_factors <- stats::setNames(lapply(components, function(comp) {
+          stats::setNames(vapply(mv_dims, function(d) {
+            if (!use_scaled) return(1)
+            n_dim <- resolve_dim_n(d, n_per_dim, n)
+            nested_dim <- extract_nested_info(gstudy_obj, dim = d)
+            unname(compute_component_divisors(comp, n_dim, object_spec,
+              aggregation = agg_facets, residual_is = residual_is,
+              facet_n = dstudy_facet_n, nested_info = nested_dim))
+          }, numeric(1)), mv_dims)
+        }), components)
         vc_result <- calculate_dstudy_variance_composite(
           vc_draws = vc_draws,
           cov_draws = cov_draws,
@@ -259,16 +251,10 @@ calculate_coefficients_posterior <- function(gstudy_obj, n, object = NULL, unive
           n = n,
           object = object,
           n_provided = n_provided,
-          residual_is = residual_is
+          residual_is = residual_is,
+          scale_factors = scale_factors,
+          nested_info = extract_nested_info(gstudy_obj)
         )
-
-        components <- names(vc_draws[[1]])
-        scale_factors <- list()
-        for (comp in components) {
-          scale_factors[[comp]] <- compute_component_scale_factor(
-            comp, n, object_spec, n_provided, residual_is = residual_is
-          )
-        }
 
         coef_result <- calculate_composite_coefficients_from_draws(
           vc_draws = vc_draws,
@@ -426,7 +412,7 @@ extract_sd_draws_multivariate <- function(draws, comp, dim, vc_dim, is_long_form
 
   for (param_name in param_candidates) {
     if (param_name %in% colnames(draws)) {
-      sd_draws <- extract_variable(draws, param_name)
+      sd_draws <- posterior::extract_variable(draws, param_name)
       if (comp == "Residual" && grepl("^b_sigma_", param_name)) {
         sd_draws <- exp(sd_draws)
       }
@@ -441,7 +427,7 @@ extract_sd_draws_multivariate <- function(draws, comp, dim, vc_dim, is_long_form
   }
   matching_params <- grep(paste0("^", base_pattern), colnames(draws), value = TRUE)
   if (length(matching_params) > 0) {
-    sd_draws <- extract_variable(draws, matching_params[1])
+    sd_draws <- posterior::extract_variable(draws, matching_params[1])
     return(sd_draws)
   }
 
@@ -452,16 +438,21 @@ extract_sd_draws_multivariate <- function(draws, comp, dim, vc_dim, is_long_form
   }
   matching_params_fallback <- grep(paste0("^", base_pattern_fallback), colnames(draws), value = TRUE)
   if (length(matching_params_fallback) > 0) {
-    sd_draws <- extract_variable(draws, matching_params_fallback[1])
+    sd_draws <- posterior::extract_variable(draws, matching_params_fallback[1])
     return(sd_draws)
   }
 
-  var_estimate <- vc_dim$var[vc_dim$component == comp]
-  n_draws <- if (is.matrix(draws)) nrow(draws) else length(draws)
-  rep(sqrt(var_estimate), n_draws)
+  stop("Cannot find posterior SD draws for component '", comp,
+    "' in dimension '", dim, "'.", call. = FALSE)
 }
 
 extract_sd_draws_univariate <- function(draws, comp, vc) {
+  # brms keeps ':' in interaction grouping names (not '__'). Never replace a
+  # genuine interaction posterior by repeated copies of its point estimate.
+  exact_param <- paste0("sd_", comp, "__Intercept")
+  if (comp != "Residual" && exact_param %in% colnames(draws)) {
+    return(posterior::extract_variable(draws, exact_param))
+  }
   if (comp == "Residual") {
     param_name <- "sigma"
     param_name_alt <- "b_sigma"
@@ -474,7 +465,7 @@ extract_sd_draws_univariate <- function(draws, comp, vc) {
   }
 
   if (param_name %in% colnames(draws)) {
-    sd_draws <- extract_variable(draws, param_name)
+    sd_draws <- posterior::extract_variable(draws, param_name)
     if (comp == "Residual" && startsWith(param_name, "b_sigma")) {
       sd_draws <- exp(sd_draws)
     }
@@ -482,7 +473,7 @@ extract_sd_draws_univariate <- function(draws, comp, vc) {
   }
 
   if (param_name_alt %in% colnames(draws)) {
-    sd_draws <- extract_variable(draws, param_name_alt)
+    sd_draws <- posterior::extract_variable(draws, param_name_alt)
     if (comp == "Residual" && startsWith(param_name_alt, "b_sigma")) {
       sd_draws <- exp(sd_draws)
     }
@@ -491,16 +482,14 @@ extract_sd_draws_univariate <- function(draws, comp, vc) {
 
   matching_params <- grep(matching_pattern, colnames(draws), value = TRUE)
   if (length(matching_params) > 0) {
-    sd_draws <- extract_variable(draws, matching_params[1])
+    sd_draws <- posterior::extract_variable(draws, matching_params[1])
     if (comp == "Residual" && startsWith(matching_params[1], "b_sigma")) {
       sd_draws <- exp(sd_draws)
     }
     return(sd_draws)
   }
 
-  var_estimate <- vc$var[vc$component == comp]
-  n_draws <- if (is.matrix(draws)) nrow(draws) else length(draws)
-  rep(sqrt(var_estimate), n_draws)
+  stop("Cannot find posterior SD draws for component '", comp, "'.", call. = FALSE)
 }
 
 #' Calculate Posterior Coefficients for a Single Sample Size
@@ -569,10 +558,13 @@ calculate_single_posterior <- function(vc_draws, n, object_spec, universe_spec,
   g <- uni / (uni + sigma2_delta)
   phi <- uni / (uni + sigma2_delta_abs)
 
-  phi_cut <- NA_real_
+  phi_cut <- rep(NA_real_, n_draws)
   if (!is.null(cut_score) && !is.null(mu_y)) {
-    adjustment <- (mu_y - cut_score)^2
-    phi_cut <- (uni + adjustment) / (uni + sigma2_delta_abs + adjustment)
+    cut_val <- cut_score_for_dim(cut_score, NULL)
+    if (!is.null(cut_val) && !is.na(cut_val) && !is.na(mu_y)) {
+      adjustment <- (mu_y - cut_val)^2
+      phi_cut <- (uni + adjustment) / (uni + sigma2_delta_abs + adjustment)
+    }
   }
 
   sem_rel <- sqrt(sigma2_delta)
@@ -596,8 +588,13 @@ calculate_single_posterior <- function(vc_draws, n, object_spec, universe_spec,
       ci_cols$phi_UL <- quantile(phi, probs[2], na.rm = TRUE)
     }
     if ("phi-cut" %in% ci && !is.null(cut_score)) {
-      ci_cols$phi_cut_LL <- quantile(phi_cut, probs[1], na.rm = TRUE)
-      ci_cols$phi_cut_UL <- quantile(phi_cut, probs[2], na.rm = TRUE)
+      if (all(is.na(phi_cut))) {
+        ci_cols$phi_cut_LL <- NA_real_
+        ci_cols$phi_cut_UL <- NA_real_
+      } else {
+        ci_cols$phi_cut_LL <- quantile(phi_cut, probs[1], na.rm = TRUE)
+        ci_cols$phi_cut_UL <- quantile(phi_cut, probs[2], na.rm = TRUE)
+      }
     }
   }
 
@@ -612,7 +609,7 @@ calculate_single_posterior <- function(vc_draws, n, object_spec, universe_spec,
   )
 
   if (!is.null(cut_score)) {
-    summary_df$phi_cut <- mean(phi_cut, na.rm = TRUE)
+    summary_df$phi_cut <- if (all(is.na(phi_cut))) NA_real_ else mean(phi_cut, na.rm = TRUE)
   }
 
   if (length(ci_cols) > 0) {
@@ -656,91 +653,13 @@ calculate_single_posterior <- function(vc_draws, n, object_spec, universe_spec,
 #' @keywords internal
 scale_variance_draws <- function(vc_draws, n, object_spec, agg_facets,
   residual_is, gstudy_obj, n_provided = FALSE) {
-  scaled_draws <- vc_draws
-
-  # ponytail: scale whenever n is non-empty (mirrors calculate_divided_variance used
-  # by the aov/lme4 path). n_provided is retained for API stability but is a no-op
-  # gate — auto-derived n from gstudy_obj$facet_n must also scale.
-  do_rescaling <- length(n) > 0
-
-  if (!do_rescaling) {
-    return(scaled_draws)
-  }
-
-  residual_facets <- if (!is.null(residual_is) && residual_is != "") {
-    parse_component_facets(residual_is)
-  } else {
-    NULL
-  }
-
-  for (comp in names(scaled_draws)) {
-    if (comp %in% object_spec) {
-      next
-    }
-
-    if (comp == "Residual" || grepl("^Residual", comp)) {
-      divisor <- compute_residual_divisor(residual_is, n, object_spec)
-      if (!is.null(agg_facets) && length(agg_facets) > 0) {
-        non_object_residual_facets <- setdiff(
-          if (is.null(residual_facets)) names(n) else residual_facets,
-          object_spec
-        )
-        agg_in_residual <- agg_facets[agg_facets %in% non_object_residual_facets]
-        agg_n <- 1
-        for (f in agg_in_residual) {
-          if (f %in% names(n)) agg_n <- agg_n * n[[f]]
-        }
-        divisor <- divisor * agg_n
-      }
-      if (divisor > 1) {
-        scaled_draws[[comp]] <- scaled_draws[[comp]] / divisor
-      }
-      next
-    }
-
-    comp_facets <- parse_component_facets(comp)
-
-    has_agg <- !is.null(agg_facets) && any(agg_facets %in% comp_facets)
-
-    if (has_agg) {
-      agg_in_comp <- comp_facets[comp_facets %in% agg_facets]
-      agg_n <- 1
-      for (f in agg_in_comp) {
-        if (f %in% names(n)) agg_n <- agg_n * n[[f]]
-      }
-      if (agg_n > 1) {
-        scaled_draws[[comp]] <- scaled_draws[[comp]] / agg_n
-      }
-    } else {
-      scale_factor <- compute_scale_factor_from_facets(
-        comp_facets, n, object_spec = object_spec
-      )
-      if (scale_factor > 1) {
-        scaled_draws[[comp]] <- scaled_draws[[comp]] / scale_factor
-      }
-    }
-  }
-
-  if (!is.null(agg_facets) && length(agg_facets) > 0 && !is.null(residual_is)) {
-    for (comp in names(scaled_draws)) {
-      if (comp == "Residual" || grepl("^Residual", comp)) {
-        intersect_facets <- residual_facets[residual_facets %in% agg_facets]
-        intersect_facets <- intersect_facets[!(intersect_facets %in% object_spec)]
-        if (length(intersect_facets) > 0) {
-          agg_factor <- 1
-          for (facet in intersect_facets) {
-            if (facet %in% names(n)) {
-              agg_factor <- agg_factor * n[[facet]]
-            }
-          }
-          if (agg_factor > 1) {
-            scaled_draws[[comp]] <- scaled_draws[[comp]] * agg_factor
-          }
-        }
-      }
-    }
-  }
-
-  scaled_draws
+  dstudy_facet_n <- unlist(extract_sample_sizes(gstudy_obj))
+  nested_info <- extract_nested_info(gstudy_obj)
+  factors <- compute_component_divisors(names(vc_draws), n, object_spec,
+    aggregation = agg_facets, residual_is = residual_is,
+    facet_n = dstudy_facet_n, nested_info = nested_info)
+  stats::setNames(lapply(names(vc_draws), function(comp) {
+    vc_draws[[comp]] / factors[[comp]]
+  }), names(vc_draws))
 }
 

@@ -94,58 +94,79 @@ extract_vc_lme4 <- function(model, ci_method = "none", conf_level = 0.95,
     vc_tibble$lower <- NA_real_
     vc_tibble$upper <- NA_real_
 
+    # Drop lmer-only fitting arguments so e.g. REML = FALSE or control = ...
+    # passed via gstudy(...) do not leak into lme4::confint.merMod().
+    extra_dots <- list(...)
+    lmer_only_args <- setdiff(names(formals(lme4::lmer)), c("formula", "data", "..."))
+    if (length(extra_dots) > 0 && length(lmer_only_args) > 0) {
+      extra_dots <- extra_dots[!(names(extra_dots) %in% lmer_only_args)]
+    }
+
     tryCatch(
-      {
-        ci_args <- list(
-          object = model,
-          method = ci_method,
-          level = conf_level
-        )
+      withCallingHandlers(
+        {
+          ci_args <- list(
+            object = model,
+            method = ci_method,
+            level = conf_level
+          )
 
-        if (ci_method == "boot") {
-          ci_args$nsim <- nsim
-          ci_args$boot.type <- boot.type
-          ci_args$.progress <- "txt"
-        }
+          if (ci_method == "boot") {
+            ci_args$nsim <- nsim
+            ci_args$boot.type <- boot.type
+            ci_args$.progress <- "txt"
+          }
 
-        ci_args <- modifyList(ci_args, list(...))
+          if (length(extra_dots) > 0) {
+            ci_args <- utils::modifyList(ci_args, extra_dots)
+          }
 
-        ci_result <- do.call(lme4::confint.merMod, ci_args)
+          ci_result <- do.call(lme4::confint.merMod, ci_args)
 
-        ci_rows <- grep("^\\.sig|^\\.sigma", rownames(ci_result))
+          ci_rows <- grep("^\\.sig|^\\.sigma", rownames(ci_result))
 
-        if (length(ci_rows) > 0) {
-          ci_sd <- ci_result[ci_rows, , drop = FALSE]
+          if (length(ci_rows) > 0) {
+            ci_sd <- ci_result[ci_rows, , drop = FALSE]
 
-          n_components <- length(component_names)
+            for (i in seq_along(component_names)) {
+              if (i <= nrow(ci_sd) - 1) {
+                lower_sd <- ci_sd[i, 1]
+                upper_sd <- ci_sd[i, 2]
 
-          for (i in seq_along(component_names)) {
-            if (i <= nrow(ci_sd) - 1) {
-              lower_sd <- ci_sd[i, 1]
-              upper_sd <- ci_sd[i, 2]
+                if (!is.na(lower_sd) && !is.na(upper_sd)) {
+                  lower_sd <- max(0, lower_sd)
+                  vc_tibble$lower[i] <- lower_sd^2
+                  vc_tibble$upper[i] <- upper_sd^2
+                }
+              }
+            }
+
+            residual_row <- nrow(ci_sd)
+            if (residual_row > 0) {
+              lower_sd <- ci_sd[residual_row, 1]
+              upper_sd <- ci_sd[residual_row, 2]
 
               if (!is.na(lower_sd) && !is.na(upper_sd)) {
                 lower_sd <- max(0, lower_sd)
-                vc_tibble$lower[i] <- lower_sd^2
-                vc_tibble$upper[i] <- upper_sd^2
+                residual_idx <- nrow(vc_tibble)
+                vc_tibble$lower[residual_idx] <- lower_sd^2
+                vc_tibble$upper[residual_idx] <- upper_sd^2
               }
             }
           }
-
-          residual_row <- nrow(ci_sd)
-          if (residual_row > 0) {
-            lower_sd <- ci_sd[residual_row, 1]
-            upper_sd <- ci_sd[residual_row, 2]
-
-            if (!is.na(lower_sd) && !is.na(upper_sd)) {
-              lower_sd <- max(0, lower_sd)
-              residual_idx <- nrow(vc_tibble)
-              vc_tibble$lower[residual_idx] <- lower_sd^2
-              vc_tibble$upper[residual_idx] <- upper_sd^2
-            }
+        },
+        warning = function(w) {
+          if (grepl("convergence|singular", w$message, ignore.case = TRUE)) {
+            warning(
+              "Model may be singular or have convergence issues. ",
+              "Confidence intervals may be unreliable.\n",
+              "Original warning: ", w$message,
+              call. = FALSE
+            )
+            invokeRestart("muffleWarning")
           }
         }
-      },
+      ),
       error = function(e) {
         warning(
           "Confidence intervals could not be computed using method '",
@@ -153,28 +174,17 @@ extract_vc_lme4 <- function(model, ci_method = "none", conf_level = 0.95,
           "\nReturning variance components without CIs.",
           call. = FALSE
         )
-      },
-      warning = function(w) {
-        if (grepl("convergence|singular", w$message, ignore.case = TRUE)) {
-          warning(
-            "Model may be singular or have convergence issues. ",
-            "Confidence intervals may be unreliable.\n",
-            "Original warning: ", w$message,
-            call. = FALSE
-          )
-        }
       }
     )
   }
 
-  # Round numeric columns to 4 decimal places for consistent display
-  numeric_cols <- c("var", "pct", "lower", "upper")
-  for (col in numeric_cols) {
-    if (col %in% names(vc_tibble)) {
-      vc_tibble[[col]] <- round(vc_tibble[[col]], 4)
-    }
-  }
-
+  # Stored values keep full precision. Rounding is a display concern only and
+  # lives in summarize_vc() / round_vc_columns(), which print(), summary(),
+  # tidy() and glance() already apply with a user-controllable `digits`.
+  # Rounding here used to reach dstudy() and the composite code, which read
+  # `var` straight back out: at small measurement scales it zeroed components
+  # outright (making phi collapse onto g) and destroyed the scale invariance
+  # of g and phi.
   vc_tibble
 }
 
@@ -205,7 +215,7 @@ extract_vc_lme4 <- function(model, ci_method = "none", conf_level = 0.95,
 #' }
 #'
 #' @keywords internal
-# NOTE: extract_vc_brms / extract_vc_brms_long_format (wide-vs-long) and extract_covariances_brms / extract_covariances_brms_long_format share ~70% of their bodies; one outer dispatcher with a `format` arg would consolidate ~370 lines. Defer: the merge risks breaking the round-to-4 display tests on actual variance values. Revisit when test coverage gets coverage of the long-format path.
+# NOTE: extract_vc_brms / extract_vc_brms_long_format (wide-vs-long) and extract_covariances_brms / extract_covariances_brms_long_format share ~70% of their bodies; one outer dispatcher with a `format` arg would consolidate ~370 lines. Defer until the long-format path has test coverage. (The old "risks breaking the round-to-4 display tests" caveat is gone: these extractors no longer round stored values at all.)
 extract_vc_brms <- function(model, conf_level = 0.95, formula = NULL) {
   model_summary <- suppressWarnings(summary(model))
   random_summary <- model_summary$random
@@ -213,7 +223,7 @@ extract_vc_brms <- function(model, conf_level = 0.95, formula = NULL) {
 
   vc <- brms::VarCorr(model)
 
-  draws <- as_draws_matrix(model)
+  draws <- posterior::as_draws_matrix(model)
 
   resp_names <- NULL
 
@@ -324,7 +334,8 @@ extract_vc_brms <- function(model, conf_level = 0.95, formula = NULL) {
               type = type,
               random_summary = random_summary,
               spec_pars = spec_pars,
-              is_mv = TRUE
+              is_mv = TRUE,
+              conf_level = conf_level
             )
             if (!is.null(result)) {
               result$component <- spec
@@ -339,7 +350,8 @@ extract_vc_brms <- function(model, conf_level = 0.95, formula = NULL) {
             type = type,
             random_summary = random_summary,
             spec_pars = spec_pars,
-            is_mv = FALSE
+            is_mv = FALSE,
+            conf_level = conf_level
           )
           if (!is.null(result)) {
             result$component <- spec
@@ -353,16 +365,18 @@ extract_vc_brms <- function(model, conf_level = 0.95, formula = NULL) {
   vc_df <- do.call(rbind, results)
   vc_tibble <- tibble::as_tibble(vc_df)
 
-  total_var <- sum(vc_tibble$var, na.rm = TRUE)
-  vc_tibble$pct <- (vc_tibble$var / total_var) * 100
-
-  # Round numeric columns to 4 decimal places for consistent display
-  numeric_cols <- c("var", "pct", "error", "lower", "upper", "sd", "Rhat")
-  for (col in numeric_cols) {
-    if (col %in% names(vc_tibble)) {
-      vc_tibble[[col]] <- round(vc_tibble[[col]], 4)
-    }
+  if ("dim" %in% names(vc_tibble) && length(unique(vc_tibble$dim)) > 1) {
+    vc_tibble <- vc_tibble %>%
+      dplyr::group_by(.data$dim) %>%
+      dplyr::mutate(pct = (.data$var / sum(.data$var, na.rm = TRUE)) * 100) %>%
+      dplyr::ungroup()
+  } else {
+    total_var <- sum(vc_tibble$var, na.rm = TRUE)
+    vc_tibble$pct <- (vc_tibble$var / total_var) * 100
   }
+
+  # Full precision is stored; rounding happens at display time only
+  # (summarize_vc() / round_vc_columns()).
 
   vc_tibble
 }
@@ -432,7 +446,7 @@ extract_single_variance_from_draws <- function(draws, grp, resp, type,
     }
   }
 
-  sd_draws <- extract_variable(draws, param_name)
+  sd_draws <- posterior::extract_variable(draws, param_name)
 
   var_draws <- sd_draws^2
 
@@ -967,6 +981,109 @@ extract_correlations_brms <- function(model) {
   result
 }
 
+#' Derive Dimension Covariances from Correlations and Variance Components
+#'
+#' Converts the `*_cor` entries produced by the method-of-moments (aov) path
+#' into the `*_cov` entries that the composite coefficient code consumes, using
+#' `cov = r * sd1 * sd2` with the SDs taken from the stored variance
+#' components. The brms path reports covariances directly from the posterior;
+#' the aov path reported only correlations, so every dimension pair entered the
+#' composite as uncorrelated even when a correlation had just been estimated
+#' for it (P1-D / R2-P1-4).
+#'
+#' Uncertainty is propagated by the delta method holding the SDs fixed
+#' (`se_cov = sd1 * sd2 * se_r`, bounds scaled the same way). A component whose
+#' variance is missing or negative contributes an SD of 0, so its covariance is
+#' 0 rather than `NA` — consistent with the truncate-at-zero policy used
+#' elsewhere.
+#'
+#' @param correlations The correlations list from an aov fit (may be `NULL`).
+#' @param vc Variance components tibble with `component`, `dim` and `var`.
+#' @param dimensions Character vector of dimension (response) names.
+#'
+#' @return The correlations list with `residual_cov`, `random_effect_cov`,
+#'   `residual_cov_matrix` and `random_effect_cov_matrix` added. Returns the
+#'   input unchanged when there is nothing to derive.
+#'
+#' @keywords internal
+derive_covariances_from_correlations <- function(correlations, vc, dimensions) {
+  if (is.null(correlations) || is.null(vc) || length(dimensions) < 2) {
+    return(correlations)
+  }
+
+  sd_for <- function(component, dim_name) {
+    v <- vc$var[vc$component == component & vc$dim == dim_name]
+    if (length(v) == 0 || is.na(v[1]) || v[1] <= 0) {
+      return(0)
+    }
+    sqrt(v[1])
+  }
+
+  cor_to_cov <- function(cor_tbl, component) {
+    if (is.null(cor_tbl) || nrow(cor_tbl) == 0) {
+      return(NULL)
+    }
+    scale <- vapply(
+      seq_len(nrow(cor_tbl)),
+      function(i) sd_for(component, cor_tbl$dim1[i]) * sd_for(component, cor_tbl$dim2[i]),
+      numeric(1)
+    )
+    out <- cor_tbl
+    out$estimate <- cor_tbl$estimate * scale
+    for (col in c("se", "lower", "upper")) {
+      out[[col]] <- if (!is.null(cor_tbl[[col]])) cor_tbl[[col]] * scale else NA_real_
+    }
+    out
+  }
+
+  cov_to_matrix <- function(cov_tbl, component) {
+    m <- matrix(0, length(dimensions), length(dimensions),
+                dimnames = list(dimensions, dimensions))
+    for (d in dimensions) {
+      m[d, d] <- sd_for(component, d)^2
+    }
+    if (!is.null(cov_tbl) && nrow(cov_tbl) > 0) {
+      for (i in seq_len(nrow(cov_tbl))) {
+        d1 <- cov_tbl$dim1[i]
+        d2 <- cov_tbl$dim2[i]
+        if (d1 %in% dimensions && d2 %in% dimensions) {
+          m[d1, d2] <- cov_tbl$estimate[i]
+          m[d2, d1] <- cov_tbl$estimate[i]
+        }
+      }
+    }
+    m
+  }
+
+  if (is.null(correlations$residual_cov)) {
+    residual_cov <- cor_to_cov(correlations$residual_cor, "Residual")
+    if (!is.null(residual_cov)) {
+      correlations$residual_cov <- residual_cov
+      correlations$residual_cov_matrix <- cov_to_matrix(residual_cov, "Residual")
+    }
+  }
+
+  if (is.null(correlations$random_effect_cov) &&
+      !is.null(correlations$random_effect_cor) &&
+      length(correlations$random_effect_cor) > 0) {
+    re_cov <- list()
+    re_cov_matrix <- list()
+    for (facet in names(correlations$random_effect_cor)) {
+      facet_cov <- cor_to_cov(correlations$random_effect_cor[[facet]], facet)
+      if (!is.null(facet_cov)) {
+        re_cov[[facet]] <- facet_cov
+        re_cov_matrix[[facet]] <- cov_to_matrix(facet_cov, facet)
+      }
+    }
+    if (length(re_cov) > 0) {
+      correlations$random_effect_cov <- re_cov
+      correlations$random_effect_cov_matrix <- re_cov_matrix
+    }
+  }
+
+  correlations
+}
+
 #' Extract Covariances from brms Multivariate Model
 #'
 #' Extracts residual covariances and random effect covariances from a
@@ -983,7 +1100,7 @@ extract_correlations_brms <- function(model) {
 #' @keywords internal
 extract_covariances_brms <- function(model, conf_level = 0.95) {
   probs <- c((1 - conf_level) / 2, 1 - (1 - conf_level) / 2)
-  draws <- as_draws_matrix(model)
+  draws <- posterior::as_draws_matrix(model)
   model_summary <- suppressWarnings(summary(model))
   random_summary <- model_summary$random
   spec_pars <- model_summary$spec_pars
@@ -1115,20 +1232,34 @@ extract_covariances_brms <- function(model, conf_level = 0.95) {
     )
     for (pname in possible_names) {
       if (pname %in% colnames(draws)) {
-        return(extract_variable(draws, pname))
+        return(posterior::extract_variable(draws, pname))
       }
     }
     NULL
   }
 
-  extract_cor_draws <- function(draws, param_base, resp1, resp2) {
-    possible_names <- c(
+  # brms spells random-effect correlation draws
+  # `cor_<grp>__<respA>_Intercept__<respB>_Intercept`; the parenthesised form is
+  # what VarCorr()/summary() print, not what the draws matrix carries. Checking
+  # only the parenthesised spelling left random_effect_cov empty for every
+  # (1 | p | facet) model, so composites dropped the universe-score covariance
+  # (P1-F). Both spellings and both response orders are accepted here, and the
+  # same candidate list gates the extraction below so the two cannot drift.
+  cor_param_names <- function(param_base, resp1, resp2) {
+    c(
       paste0(param_base, "(", resp1, "_Intercept,", resp2, "_Intercept)"),
-      paste0(param_base, "(", resp2, "_Intercept,", resp1, "_Intercept)")
+      paste0(param_base, "(", resp2, "_Intercept,", resp1, "_Intercept)"),
+      paste0(param_base, "__", resp1, "_Intercept__", resp2, "_Intercept"),
+      paste0(param_base, "__", resp2, "_Intercept__", resp1, "_Intercept"),
+      paste0(param_base, "__", resp1, "__", resp2),
+      paste0(param_base, "__", resp2, "__", resp1)
     )
-    for (pname in possible_names) {
+  }
+
+  extract_cor_draws <- function(draws, param_base, resp1, resp2) {
+    for (pname in cor_param_names(param_base, resp1, resp2)) {
       if (pname %in% colnames(draws)) {
-        return(extract_variable(draws, pname))
+        return(posterior::extract_variable(draws, pname))
       }
     }
     NULL
@@ -1136,7 +1267,22 @@ extract_covariances_brms <- function(model, conf_level = 0.95) {
 
   sigma_draws <- list()
   for (resp in resp_names) {
-    sigma_draws[[resp]] <- extract_variable(draws, paste0("sigma_", resp))
+    sigma_candidates <- c(
+      paste0("sigma_", resp),
+      paste0("sigma_", gsub(" ", "_", resp)),
+      paste0("b_sigma_", resp),
+      paste0("b_sigma_", gsub(" ", "_", resp))
+    )
+    for (scand in sigma_candidates) {
+      if (scand %in% colnames(draws)) {
+        svals <- posterior::extract_variable(draws, scand)
+        if (grepl("^b_sigma_", scand)) {
+          svals <- exp(svals)
+        }
+        sigma_draws[[resp]] <- svals
+        break
+      }
+    }
   }
 
   if ("rescor" %in% colnames(draws) || any(grepl("^rescor[(]", colnames(draws))) || any(grepl("^rescor_", colnames(draws)))) {
@@ -1156,7 +1302,7 @@ extract_covariances_brms <- function(model, conf_level = 0.95) {
         )
         for (pname in possible_names) {
           if (pname %in% colnames(draws)) {
-            cor_draws <- extract_variable(draws, pname)
+            cor_draws <- posterior::extract_variable(draws, pname)
             break
           }
         }
@@ -1187,28 +1333,36 @@ extract_covariances_brms <- function(model, conf_level = 0.95) {
   for (grp in names(vc)) {
     if (grp == "residual__") next
 
-    sd_param_base <- paste0("sd_", grp)
-    cor_param_base <- paste0("cor_", grp)
+    grp_draw_keys <- unique(c(gsub(":", "__", grp), grp))
+    sd_param_bases <- paste0("sd_", grp_draw_keys)
+    cor_param_bases <- paste0("cor_", grp_draw_keys)
 
-    has_cor <- FALSE
-    for (i in 2:n_resp) {
-      for (j in 1:(i - 1)) {
-        possible_names <- c(
-          paste0(cor_param_base, "(", resp_names[j], "_Intercept,", resp_names[i], "_Intercept)"),
-          paste0(cor_param_base, "(", resp_names[i], "_Intercept,", resp_names[j], "_Intercept)")
-        )
-        for (pname in possible_names) {
-          if (pname %in% colnames(draws)) {
-            has_cor <- TRUE
-            break
+    matched_idx <- NA_integer_
+    for (k in seq_along(cor_param_bases)) {
+      cor_param_base <- cor_param_bases[k]
+      found <- FALSE
+      for (i in 2:n_resp) {
+        for (j in 1:(i - 1)) {
+          possible_names <- cor_param_names(cor_param_base, resp_names[j], resp_names[i])
+          for (pname in possible_names) {
+            if (pname %in% colnames(draws)) {
+              found <- TRUE
+              break
+            }
           }
+          if (found) break
         }
-        if (has_cor) break
+        if (found) break
       }
-      if (has_cor) break
+      if (found) {
+        matched_idx <- k
+        break
+      }
     }
 
-    if (!has_cor) next
+    if (is.na(matched_idx)) next
+    sd_param_base <- sd_param_bases[matched_idx]
+    cor_param_base <- cor_param_bases[matched_idx]
 
     cov_draws_list <- list()
     cov_mat <- matrix(NA, n_resp, n_resp)
@@ -1265,6 +1419,7 @@ extract_covariances_brms <- function(model, conf_level = 0.95) {
 #'
 #' @param model A fitted brms model object
 #' @param dimensions Character vector of dimension/response names
+#' @param draws Optional pre-extracted posterior draws matrix.
 #'
 #' @return Named list with:
 #' \describe{
@@ -1273,12 +1428,19 @@ extract_covariances_brms <- function(model, conf_level = 0.95) {
 #' }
 #'
 #' @keywords internal
-extract_covariance_draws <- function(model, dimensions) {
+extract_covariance_draws <- function(model, dimensions, draws = NULL) {
   if (!inherits(model, "brmsfit")) {
     stop("model must be a brmsfit object", call. = FALSE)
   }
 
-  draws <- as_draws_matrix(model)
+  if (is.null(draws)) draws <- posterior::as_draws_matrix(model)
+  dimensions <- as.character(dimensions)
+  long_info <- is_long_format_multivariate(model$formula)
+  parameter_dimensions <- if (long_info$is_long) {
+    paste0(long_info$dimension_var, dimensions)
+  } else {
+    dimensions
+  }
   n_dim <- length(dimensions)
 
   result <- list(
@@ -1291,15 +1453,20 @@ extract_covariance_draws <- function(model, dimensions) {
   }
 
   sigma_draws <- list()
-  for (d in dimensions) {
-    param_candidates <- c(
+  for (idx in seq_along(dimensions)) {
+    d <- dimensions[idx]
+    pd <- parameter_dimensions[idx]
+    param_candidates <- unique(c(
       paste0("sigma_", d),
       paste0("sigma_", gsub(" ", "_", d)),
-      paste0("b_sigma_", d)
-    )
+      paste0("b_sigma_", pd),
+      paste0("b_sigma_", gsub(" ", "_", pd)),
+      paste0("b_sigma_", d),
+      paste0("b_sigma_", gsub(" ", "_", d))
+    ))
     for (param_name in param_candidates) {
       if (param_name %in% colnames(draws)) {
-        sd_vals <- extract_variable(draws, param_name)
+        sd_vals <- posterior::extract_variable(draws, param_name)
         if (grepl("^b_sigma_", param_name)) {
           sd_vals <- exp(sd_vals)
         }
@@ -1311,14 +1478,22 @@ extract_covariance_draws <- function(model, dimensions) {
 
   for (i in 2:n_dim) {
     for (j in 1:(i - 1)) {
-      param_name <- paste0("rescor(", dimensions[j], ",", dimensions[i], ")")
-      alt_name <- paste0("rescor(", dimensions[i], ",", dimensions[j], ")")
+      # brms names residual-correlation DRAWS "rescor__y1__y2"; the
+      # "rescor(y1,y2)" spelling only appears as a summary-table row name.
+      # Try both (either dimension order) so real draw matrices are matched.
+      cor_candidates <- c(
+        paste0("rescor__", dimensions[j], "__", dimensions[i]),
+        paste0("rescor__", dimensions[i], "__", dimensions[j]),
+        paste0("rescor(", dimensions[j], ",", dimensions[i], ")"),
+        paste0("rescor(", dimensions[i], ",", dimensions[j], ")")
+      )
 
       cor_draws <- NULL
-      if (param_name %in% colnames(draws)) {
-        cor_draws <- extract_variable(draws, param_name)
-      } else if (alt_name %in% colnames(draws)) {
-        cor_draws <- extract_variable(draws, alt_name)
+      for (cand in cor_candidates) {
+        if (cand %in% colnames(draws)) {
+          cor_draws <- posterior::extract_variable(draws, cand)
+          break
+        }
       }
 
       if (!is.null(cor_draws) && !is.null(sigma_draws[[dimensions[i]]]) && !is.null(sigma_draws[[dimensions[j]]])) {
@@ -1328,8 +1503,26 @@ extract_covariance_draws <- function(model, dimensions) {
     }
   }
 
-  vc_groups <- names(brms::VarCorr(model))
-  vc_groups <- setdiff(vc_groups, "residual__")
+  # Resolve canonical grouping factors from VarCorr(model) when available so
+  # interaction groups (encoded as `sd_person__item__y1_Intercept` in draws)
+  # are not truncated at the first `__`. Fall back to right-stripping known
+  # dimension suffixes for minimal mocked brmsfit objects without full VarCorr.
+  vc_groups <- character(0)
+  vc_obj <- tryCatch(brms::VarCorr(model), error = function(e) NULL)
+  if (is.list(vc_obj) && length(vc_obj) > 0) {
+    raw_vc_names <- setdiff(names(vc_obj), "residual__")
+    vc_groups <- unique(gsub(":", "__", raw_vc_names))
+  }
+  if (length(vc_groups) == 0) {
+    sd_params <- grep("^sd_.*__", colnames(draws), value = TRUE)
+    if (length(sd_params) > 0) {
+      esc <- function(x) gsub("([.|()\\^{}+$*?\\[\\]\\\\])", "\\\\\\1", x)
+      dim_alts <- paste(unique(vapply(c(parameter_dimensions, dimensions), esc, character(1))), collapse = "|")
+      suffix_pat <- paste0("__(", dim_alts, ")(_Intercept)?$")
+      stripped <- sub("^sd_", "", sub(suffix_pat, "", sd_params, perl = TRUE))
+      vc_groups <- unique(stripped[nzchar(stripped)])
+    }
+  }
 
   for (grp in vc_groups) {
     clean_grp <- gsub("__", ":", grp)
@@ -1339,29 +1532,37 @@ extract_covariance_draws <- function(model, dimensions) {
       for (j in 1:(i - 1)) {
         cor_draws <- NULL
 
-        param_wide <- paste0("cor_", grp, "(", dimensions[j], "_Intercept,", dimensions[i], "_Intercept)")
-        alt_wide <- paste0("cor_", grp, "(", dimensions[i], "_Intercept,", dimensions[j], "_Intercept)")
-        param_long <- paste0("cor_", grp, "[", dimensions[j], ",", dimensions[i], "]")
-        alt_long <- paste0("cor_", grp, "[", dimensions[i], ",", dimensions[j], "]")
+        # Real brms group-level correlation DRAWS are named
+        # "cor_<grp>__<d1>_Intercept__<d2>_Intercept"; the "cor_<grp>(...)" and
+        # "cor_<grp>[...]" spellings are summary/label forms. Try all, both orders.
+        di <- parameter_dimensions[i]
+        dj <- parameter_dimensions[j]
+        grp_cor_candidates <- c(
+          paste0("cor_", grp, "__", dj, "_Intercept__", di, "_Intercept"),
+          paste0("cor_", grp, "__", di, "_Intercept__", dj, "_Intercept"),
+          paste0("cor_", grp, "__", dj, "__", di),
+          paste0("cor_", grp, "__", di, "__", dj),
+          paste0("cor_", grp, "(", dj, "_Intercept,", di, "_Intercept)"),
+          paste0("cor_", grp, "(", di, "_Intercept,", dj, "_Intercept)"),
+          paste0("cor_", grp, "[", dj, ",", di, "]"),
+          paste0("cor_", grp, "[", di, ",", dj, "]")
+        )
 
-        if (param_wide %in% colnames(draws)) {
-          cor_draws <- extract_variable(draws, param_wide)
-        } else if (alt_wide %in% colnames(draws)) {
-          cor_draws <- extract_variable(draws, alt_wide)
-        } else if (param_long %in% colnames(draws)) {
-          cor_draws <- extract_variable(draws, param_long)
-        } else if (alt_long %in% colnames(draws)) {
-          cor_draws <- extract_variable(draws, alt_long)
+        for (cand in grp_cor_candidates) {
+          if (cand %in% colnames(draws)) {
+            cor_draws <- posterior::extract_variable(draws, cand)
+            break
+          }
         }
 
         if (!is.null(cor_draws)) {
           sd_param1_candidates <- c(
-            paste0("sd_", grp, "__", dimensions[i], "_Intercept"),
-            paste0("sd_", grp, "__", dimensions[i])
+            paste0("sd_", grp, "__", di, "_Intercept"),
+            paste0("sd_", grp, "__", di)
           )
           sd_param2_candidates <- c(
-            paste0("sd_", grp, "__", dimensions[j], "_Intercept"),
-            paste0("sd_", grp, "__", dimensions[j])
+            paste0("sd_", grp, "__", dj, "_Intercept"),
+            paste0("sd_", grp, "__", dj)
           )
 
           sd_draws1 <- NULL
@@ -1369,13 +1570,13 @@ extract_covariance_draws <- function(model, dimensions) {
 
           for (sd_param in sd_param1_candidates) {
             if (sd_param %in% colnames(draws)) {
-              sd_draws1 <- extract_variable(draws, sd_param)
+              sd_draws1 <- posterior::extract_variable(draws, sd_param)
               break
             }
           }
           for (sd_param in sd_param2_candidates) {
             if (sd_param %in% colnames(draws)) {
-              sd_draws2 <- extract_variable(draws, sd_param)
+              sd_draws2 <- posterior::extract_variable(draws, sd_param)
               break
             }
           }
@@ -1455,7 +1656,10 @@ extract_covariances_aov <- function(model) {
     }
   }
 
-  if (!is.null(correlations$residual_cor) && nrow(correlations$residual_cor) > 0) {
+  if (!is.null(correlations$residual_cov) && nrow(correlations$residual_cov) > 0) {
+    result$residual_cov <- correlations$residual_cov
+    result$residual_cov_matrix <- correlations$residual_cov_matrix
+  } else if (!is.null(correlations$residual_cor) && nrow(correlations$residual_cor) > 0) {
     cov_list <- list()
     cov_mat <- matrix(NA, n_resp, n_resp)
     rownames(cov_mat) <- responses
@@ -1510,7 +1714,10 @@ extract_covariances_aov <- function(model) {
     }
   }
 
-  if (!is.null(correlations$random_effect_cor) && length(correlations$random_effect_cor) > 0) {
+  if (!is.null(correlations$random_effect_cov) && length(correlations$random_effect_cov) > 0) {
+    result$random_effect_cov <- correlations$random_effect_cov
+    result$random_effect_cov_matrix <- correlations$random_effect_cov_matrix
+  } else if (!is.null(correlations$random_effect_cor) && length(correlations$random_effect_cor) > 0) {
     for (facet in names(correlations$random_effect_cor)) {
       cor_tibble <- correlations$random_effect_cor[[facet]]
       if (is.null(cor_tibble) || nrow(cor_tibble) == 0) next
@@ -1610,13 +1817,15 @@ extract_vc_brms_long_format <- function(model, conf_level = 0.95, formula = NULL
     stop("dimension_var and data must be provided for long-format multivariate models.", call. = FALSE)
   }
 
-  draws <- as_draws_matrix(model)
-  model_summary <- suppressWarnings(summary(model))
-  random_summary <- model_summary$random
-  spec_pars <- model_summary$spec_pars
+  draws <- posterior::as_draws_matrix(model)
+  draws_array <- tryCatch(posterior::as_draws_array(model), error = function(e) NULL)
+  model_summary <- tryCatch(suppressWarnings(summary(model)), error = function(e) NULL)
+  random_summary <- if (!is.null(model_summary)) model_summary$random else NULL
+  spec_pars <- if (!is.null(model_summary)) model_summary$spec_pars else NULL
+  fixed_summary <- if (!is.null(model_summary)) model_summary$fixed else NULL
 
   # Get dimension levels from data
-  dimension_levels <- unique(data[[dimension_var]])
+  dimension_levels <- unique(data[[dimension_var]][!is.na(data[[dimension_var]])])
   dimension_levels <- sort(as.character(dimension_levels))
 
   if (length(dimension_levels) == 0) {
@@ -1626,39 +1835,36 @@ extract_vc_brms_long_format <- function(model, conf_level = 0.95, formula = NULL
   # Detect if sigma uses log link
   is_log_link <- detect_sigma_log_link(model)
 
-  # Get facet names from formula
+  # Get facet names from VarCorr
   vc <- brms::VarCorr(model)
   facet_names <- names(vc)
   facet_names <- facet_names[facet_names != "residual__"]
 
-  # Normalize facet names (replace __ with :)
   normalize_group_name <- function(name) {
     gsub("__", ":", name)
   }
 
   # Build dimension suffix mapping for parameter names
-  # Parameter names use format like "Subtest1", "Subtest2" but dimension levels may be "1", "2"
   param_names <- colnames(draws)
   dim_suffixes <- character(length(dimension_levels))
   names(dim_suffixes) <- dimension_levels
 
   for (dim in dimension_levels) {
-    # Try to find matching sigma parameter to get the actual suffix
     possible_suffixes <- c(
-      dim,
       paste0(dimension_var, dim),
-      gsub(" ", "_", dim),
-      paste0(dimension_var, gsub(" ", "_", dim))
+      paste0(dimension_var, gsub(" ", "_", dim)),
+      dim,
+      gsub(" ", "_", dim)
     )
     for (suffix in possible_suffixes) {
-      sigma_pattern <- paste0("sigma_", suffix, "$|b_sigma_", suffix, "$")
+      sigma_pattern <- paste0("^(sigma|b_sigma)_", gsub("([.|()\\^{}+$*?\\[\\]\\\\])", "\\\\\\1", suffix), "$")
       if (any(grepl(sigma_pattern, param_names))) {
         dim_suffixes[dim] <- suffix
         break
       }
     }
     if (is.na(dim_suffixes[dim]) || dim_suffixes[dim] == "") {
-      dim_suffixes[dim] <- dim
+      dim_suffixes[dim] <- paste0(dimension_var, dim)
     }
   }
 
@@ -1667,7 +1873,6 @@ extract_vc_brms_long_format <- function(model, conf_level = 0.95, formula = NULL
   for (dim in dimension_levels) {
     dim_suffix <- dim_suffixes[dim]
 
-    # Extract random effect variances for this dimension
     for (facet in facet_names) {
       normalized_facet <- normalize_group_name(facet)
       type <- if (grepl(":", normalized_facet)) "interaction" else "main"
@@ -1679,6 +1884,8 @@ extract_vc_brms_long_format <- function(model, conf_level = 0.95, formula = NULL
         type = type,
         random_summary = random_summary,
         spec_pars = spec_pars,
+        fixed_summary = fixed_summary,
+        draws_array = draws_array,
         is_mv = TRUE,
         is_log_link = FALSE,
         conf_level = conf_level
@@ -1686,12 +1893,11 @@ extract_vc_brms_long_format <- function(model, conf_level = 0.95, formula = NULL
 
       if (!is.null(result)) {
         result$component <- normalized_facet
-        result$dim <- dim  # Use original dimension name
+        result$dim <- dim
         results[[length(results) + 1]] <- result
       }
     }
 
-    # Extract residual (sigma) variance for this dimension
     result <- extract_single_variance_from_draws_long_format(
       draws = draws,
       grp = "residual__",
@@ -1699,18 +1905,19 @@ extract_vc_brms_long_format <- function(model, conf_level = 0.95, formula = NULL
       type = "residual",
       random_summary = random_summary,
       spec_pars = spec_pars,
+      fixed_summary = fixed_summary,
+      draws_array = draws_array,
       is_mv = TRUE,
       is_log_link = is_log_link,
       conf_level = conf_level
     )
 
     if (!is.null(result)) {
-      result$dim <- dim  # Use original dimension name
+      result$dim <- dim
       results[[length(results) + 1]] <- result
     }
   }
 
-  # Combine results
   if (length(results) == 0) {
     stop("No variance components could be extracted from the model. ",
       "This may be due to mismatched parameter naming in the brms model. ",
@@ -1721,7 +1928,6 @@ extract_vc_brms_long_format <- function(model, conf_level = 0.95, formula = NULL
   vc_df <- do.call(rbind, results)
   vc_tibble <- tibble::as_tibble(vc_df)
 
-  # Handle case where no variance components were extracted
   if (nrow(vc_tibble) == 0 || !"dim" %in% names(vc_tibble)) {
     stop("No variance components could be extracted from the model. ",
       "This may be due to mismatched parameter naming in the brms model. ",
@@ -1729,7 +1935,6 @@ extract_vc_brms_long_format <- function(model, conf_level = 0.95, formula = NULL
       call. = FALSE)
   }
 
-  # Calculate percentages
   vc_tibble <- vc_tibble %>%
     dplyr::group_by(dim) %>%
     dplyr::mutate(pct = (var / sum(var, na.rm = TRUE)) * 100) %>%
@@ -1748,7 +1953,7 @@ extract_vc_brms_long_format <- function(model, conf_level = 0.95, formula = NULL
 #'
 #' @keywords internal
 detect_sigma_log_link <- function(model) {
-  draws <- as_draws_matrix(model)
+  draws <- posterior::as_draws_matrix(model)
   param_names <- colnames(draws)
 
   has_b_sigma <- any(grepl("^b_sigma_", param_names))
@@ -1760,24 +1965,16 @@ detect_sigma_log_link <- function(model) {
 #' Extract Single Variance Component from Long-Format brms Model
 #'
 #' Helper function to extract a single variance component from posterior draws
-#' for long-format multivariate models.
-#'
-#' @param draws Posterior draws matrix.
-#' @param grp Group name (facet name or "residual__").
-#' @param resp Response dimension name.
-#' @param type Component type: "main", "interaction", or "residual".
-#' @param random_summary Random effects summary from brms.
-#' @param spec_pars Special parameters summary from brms.
-#' @param is_mv Whether this is a multivariate model.
-#' @param is_log_link Whether sigma uses log link.
-#'
-#' @return A data.frame with variance component estimates.
+#' for long-format multivariate models, including Rhat, Bulk_ESS, and Tail_ESS
+#' from brms summary tables or directly from posterior draws arrays.
 #'
 #' @keywords internal
 extract_single_variance_from_draws_long_format <- function(draws, grp, resp, type,
                                                            random_summary, spec_pars, is_mv,
                                                            is_log_link = FALSE,
-                                                           conf_level = 0.95) {
+                                                           conf_level = 0.95,
+                                                           fixed_summary = NULL,
+                                                           draws_array = NULL) {
   probs <- c((1 - conf_level) / 2, 1 - (1 - conf_level) / 2)
   if (grp == "residual__") {
     param_candidates <- c(
@@ -1786,14 +1983,14 @@ extract_single_variance_from_draws_long_format <- function(draws, grp, resp, typ
     )
     component <- "Residual"
   } else {
-    param_candidates <- c(
+    grp_draw <- gsub(":", "__", grp)
+    param_candidates <- unique(c(
+      paste0("sd_", grp_draw, "__", resp),
+      paste0("sd_", grp_draw, "__", resp, "_Intercept"),
       paste0("sd_", grp, "__", resp),
-      paste0("sd_", grp, "__", resp, "_Intercept"),
-      paste0("sd_", gsub(":", "__", grp), "__", resp),
-      paste0("sd_", gsub(":", "__", grp), "__", resp, "_Intercept")
-    )
-    param_candidates <- unique(param_candidates)
-    component <- grp
+      paste0("sd_", grp, "__", resp, "_Intercept")
+    ))
+    component <- gsub("__", ":", grp)
   }
 
   found <- FALSE
@@ -1821,7 +2018,7 @@ extract_single_variance_from_draws_long_format <- function(draws, grp, resp, typ
     }
   }
 
-  draws_values <- extract_variable(draws, param_name)
+  draws_values <- posterior::extract_variable(draws, param_name)
 
   if (grp == "residual__" && grepl("^b_sigma_", param_name)) {
     sd_draws <- exp(draws_values)
@@ -1841,22 +2038,67 @@ extract_single_variance_from_draws_long_format <- function(draws, grp, resp, typ
   bulk_ess_val <- NA_real_
   tail_ess_val <- NA_real_
 
+  extract_diag_row <- function(tbl, candidates) {
+    if (is.null(tbl) || is.null(rownames(tbl))) return(NULL)
+    matched <- intersect(candidates, rownames(tbl))
+    if (length(matched) == 0) return(NULL)
+    row <- tbl[matched[1], , drop = FALSE]
+    list(
+      rhat = if ("Rhat" %in% colnames(row)) as.numeric(row[1, "Rhat"]) else NA_real_,
+      bulk = if ("Bulk_ESS" %in% colnames(row)) as.numeric(row[1, "Bulk_ESS"]) else NA_real_,
+      tail = if ("Tail_ESS" %in% colnames(row)) as.numeric(row[1, "Tail_ESS"]) else NA_real_
+    )
+  }
+
+  diag_hit <- NULL
   if (grp == "residual__") {
-    if (!is.null(spec_pars)) {
-      sigma_name <- paste0("sigma_", resp)
-      if (sigma_name %in% rownames(spec_pars)) {
-        rhat_val <- spec_pars[sigma_name, "Rhat"]
-        bulk_ess_val <- spec_pars[sigma_name, "Bulk_ESS"]
-        tail_ess_val <- spec_pars[sigma_name, "Tail_ESS"]
-      }
+    sigma_cands <- unique(c(
+      paste0("sigma_", resp),
+      paste0("b_sigma_", resp),
+      param_name
+    ))
+    diag_hit <- extract_diag_row(spec_pars, sigma_cands)
+    if (is.null(diag_hit)) {
+      diag_hit <- extract_diag_row(fixed_summary, sigma_cands)
     }
   } else {
-    if (!is.null(random_summary) && grp %in% names(random_summary)) {
-      grp_rand <- random_summary[[grp]]
-      if (param_name %in% rownames(grp_rand)) {
-        rhat_val <- grp_rand[param_name, "Rhat"]
-        bulk_ess_val <- grp_rand[param_name, "Bulk_ESS"]
-        tail_ess_val <- grp_rand[param_name, "Tail_ESS"]
+    grp_keys <- unique(c(grp, gsub("__", ":", grp), gsub(":", "__", grp)))
+    for (gk in grp_keys) {
+      if (!is.null(random_summary) && gk %in% names(random_summary)) {
+        sd_cands <- unique(c(
+          paste0("sd(", resp, ")"),
+          paste0("sd(", resp, "_Intercept)"),
+          param_name
+        ))
+        diag_hit <- extract_diag_row(random_summary[[gk]], sd_cands)
+        if (!is.null(diag_hit)) break
+      }
+    }
+  }
+
+  if (!is.null(diag_hit)) {
+    rhat_val <- diag_hit$rhat
+    bulk_ess_val <- diag_hit$bulk
+    tail_ess_val <- diag_hit$tail
+  }
+
+  # Fallback: compute diagnostics directly from posterior draws array when
+  # summary tables are absent or use different row-name conventions.
+  if ((is.na(rhat_val) || is.na(bulk_ess_val) || is.na(tail_ess_val)) &&
+      !is.null(draws_array) && param_name %in% posterior::variables(draws_array)) {
+    param_mat <- tryCatch(
+      posterior::extract_variable_matrix(draws_array, param_name),
+      error = function(e) NULL
+    )
+    if (!is.null(param_mat)) {
+      if (is.na(rhat_val)) {
+        rhat_val <- tryCatch(as.numeric(posterior::rhat(param_mat)), error = function(e) NA_real_)
+      }
+      if (is.na(bulk_ess_val)) {
+        bulk_ess_val <- tryCatch(as.numeric(posterior::ess_bulk(param_mat)), error = function(e) NA_real_)
+      }
+      if (is.na(tail_ess_val)) {
+        tail_ess_val <- tryCatch(as.numeric(posterior::ess_tail(param_mat)), error = function(e) NA_real_)
       }
     }
   }
@@ -1877,169 +2119,85 @@ extract_single_variance_from_draws_long_format <- function(draws, grp, resp, typ
   )
 }
 
-extract_correlations_brms_long_format <- function(model, dimension_var, data,
-                                                  conf_level = 0.95) {
-  probs <- c((1 - conf_level) / 2, 1 - (1 - conf_level) / 2)
-  draws <- tryCatch(
-    as_draws_matrix(model),
-    error = function(e) NULL
-  )
-
-  if (is.null(draws)) {
-    return(list(random_effect_cor = list()))
-  }
-
-  dimension_levels <- unique(data[[dimension_var]])
-  dimension_levels <- sort(as.character(dimension_levels))
-
-  cor_params <- grep("^cor_", colnames(draws), value = TRUE)
-
-  if (length(cor_params) == 0) {
-    return(list(random_effect_cor = list()))
-  }
-
-  cor_by_facet <- list()
-
-  for (param in cor_params) {
-    match_result <- regmatches(param, regexec("cor_([^\\[]+)\\[([^,]+),([^\\]]+)\\]", param))[[1]]
-
-    if (length(match_result) == 4) {
-      facet <- match_result[2]
-      dim1 <- match_result[3]
-      dim2 <- match_result[4]
-
-      if (is.null(cor_by_facet[[facet]])) {
-        cor_by_facet[[facet]] <- list()
-      }
-
-      cor_draws <- tryCatch(
-        extract_variable(draws, param),
-        error = function(e) NULL
-      )
-
-      if (!is.null(cor_draws)) {
-        cor_by_facet[[facet]] <- c(
-          cor_by_facet[[facet]],
-          list(list(
-            dim1 = dim1,
-            dim2 = dim2,
-            estimate = mean(cor_draws),
-            se = sd(cor_draws),
-            lower = as.numeric(quantile(cor_draws, probs[1])),
-            upper = as.numeric(quantile(cor_draws, probs[2]))
-          ))
-        )
-      }
-    }
-  }
-
-  random_effect_cor <- list()
-
-  for (facet in names(cor_by_facet)) {
-    cor_list <- cor_by_facet[[facet]]
-
-    cor_tibble <- dplyr::bind_rows(lapply(cor_list, function(x) {
-      tibble::tibble(
-        dim1 = x$dim1,
-        dim2 = x$dim2,
-        estimate = x$estimate,
-        se = x$se,
-        lower = x$lower,
-        upper = x$upper
-      )
-    }))
-
-    random_effect_cor[[facet]] <- cor_tibble
-  }
-
-  list(
-    random_effect_cor = random_effect_cor,
-    residual_cor = NULL
-  )
-}
-
-#' Extract Covariances from brms Long-Format Multivariate Model
+#' Extract Covariances and Correlations from brms Long-Format Multivariate Model
 #'
-#' Extracts residual covariances and random effect covariances from a
-#' long-format multivariate brms model. Converts correlations to covariances
-#' using Cov = Cor * SD_i * SD_j.
-#'
-#' @param model A fitted brms model
-#' @param dimension_var Name of the dimension variable in the data
-#' @param data The original data used to fit the model
-#' @param vc Optional variance components tibble (for extracting SDs)
-#'
-#' @return A list with:
-#'   - residual_cov: Tibble with residual covariances (dim1, dim2, estimate, se, lower, upper)
-#'   - random_effect_cov: Named list of tibbles for each facet with covariances
-#'   - residual_cov_matrix: Matrix of residual covariance point estimates
-#'   - random_effect_cov_matrix: Named list of matrices for random effect covariances
+#' Extracts residual and random-effect covariances and correlations from a
+#' long-format multivariate brms model using canonical VarCorr grouping factors
+#' (supporting underscores in facet names and interaction grouping factors).
 #'
 #' @keywords internal
 extract_covariances_brms_long_format <- function(model, dimension_var, data, vc = NULL,
                                                  conf_level = 0.95) {
   probs <- c((1 - conf_level) / 2, 1 - (1 - conf_level) / 2)
   draws <- tryCatch(
-    as_draws_matrix(model),
+    posterior::as_draws_matrix(model),
     error = function(e) NULL
   )
 
+  empty_result <- list(
+    residual_cov = NULL,
+    residual_cov_matrix = NULL,
+    residual_cor = NULL,
+    residual_cor_matrix = NULL,
+    random_effect_cov = list(),
+    random_effect_cov_matrix = list(),
+    random_effect_cor = list(),
+    random_effect_cor_matrix = list()
+  )
+
   if (is.null(draws)) {
-    return(list(
-      residual_cov = NULL,
-      random_effect_cov = list(),
-      residual_cov_matrix = NULL,
-      random_effect_cov_matrix = list()
-    ))
+    return(empty_result)
   }
 
-  dimension_levels <- unique(data[[dimension_var]])
+  dimension_levels <- unique(data[[dimension_var]][!is.na(data[[dimension_var]])])
   dimension_levels <- sort(as.character(dimension_levels))
   n_dim <- length(dimension_levels)
 
-  result <- list(
-    residual_cov = NULL,
-    random_effect_cov = list(),
-    residual_cov_matrix = NULL,
-    random_effect_cov_matrix = list()
-  )
+  result <- empty_result
+  if (n_dim < 2) {
+    return(result)
+  }
 
-  # Build dimension suffix mapping
   param_names <- colnames(draws)
-  dim_suffixes <- character(length(dimension_levels))
-  names(dim_suffixes) <- dimension_levels
+  esc_re <- function(x) gsub("([.|()\\^{}+$*?\\[\\]\\\\])", "\\\\\\1", x)
 
+  # Map each dimension level to its Stan parameter suffix (e.g. "SubtestA" or "A")
+  dim_suffixes <- character(n_dim)
+  names(dim_suffixes) <- dimension_levels
   for (dim in dimension_levels) {
     possible_suffixes <- c(
-      dim,
       paste0(dimension_var, dim),
-      gsub(" ", "_", dim),
-      paste0(dimension_var, gsub(" ", "_", dim))
+      paste0(dimension_var, gsub(" ", "_", dim)),
+      dim,
+      gsub(" ", "_", dim)
     )
     for (suffix in possible_suffixes) {
-      sigma_pattern <- paste0("sigma_", suffix, "$|b_sigma_", suffix, "$")
-      if (any(grepl(sigma_pattern, param_names))) {
+      sigma_pat <- paste0("^(sigma|b_sigma)_", esc_re(suffix), "$")
+      sd_pat <- paste0("^sd_.*__", esc_re(suffix), "(_Intercept)?$")
+      if (any(grepl(sigma_pat, param_names)) || any(grepl(sd_pat, param_names))) {
         dim_suffixes[dim] <- suffix
         break
       }
     }
     if (is.na(dim_suffixes[dim]) || dim_suffixes[dim] == "") {
-      dim_suffixes[dim] <- dim
+      dim_suffixes[dim] <- paste0(dimension_var, dim)
     }
   }
 
-  # Extract sigma (residual SD) parameters for each dimension
+  # Extract sigma (residual SD) draws per dimension
   sigma_draws_list <- list()
   for (dim in dimension_levels) {
-    dim_suffix <- dim_suffixes[dim]
-    possible_names <- c(
-      paste0("sigma_", dim_suffix),
-      paste0("b_sigma_", dim_suffix),
-      paste0("sigma_", gsub(" ", "_", dim_suffix))
-    )
+    s <- dim_suffixes[dim]
+    possible_names <- unique(c(
+      paste0("sigma_", s),
+      paste0("b_sigma_", s),
+      paste0("sigma_", dim),
+      paste0("b_sigma_", dim),
+      paste0("sigma_", gsub(" ", "_", s))
+    ))
     for (pname in possible_names) {
-      if (pname %in% colnames(draws)) {
-        sd_vals <- extract_variable(draws, pname)
+      if (pname %in% param_names) {
+        sd_vals <- posterior::extract_variable(draws, pname)
         if (grepl("^b_sigma_", pname)) {
           sd_vals <- exp(sd_vals)
         }
@@ -2049,261 +2207,201 @@ extract_covariances_brms_long_format <- function(model, dimension_var, data, vc 
     }
   }
 
-  # Extract residual correlations (rescor) if present
-  rescor_draws_list <- list()
-  rescor_params <- grep("^rescor\\(", colnames(draws), value = TRUE)
-
-  for (param in rescor_params) {
-    match_result <- regmatches(param, regexec("rescor\\(([^,]+),([^)]+)\\)", param))[[1]]
-    if (length(match_result) == 3) {
-      dim1 <- match_result[2]
-      dim2 <- match_result[3]
-      key <- paste0(dim1, "_", dim2)
-      rescor_draws_list[[key]] <- extract_variable(draws, param)
+  # Residual correlations & covariances (supporting both rescor(a,b) and rescor__a__b)
+  res_cor_rows <- list()
+  res_cov_rows <- list()
+  res_cor_mat <- matrix(NA_real_, n_dim, n_dim, dimnames = list(dimension_levels, dimension_levels))
+  res_cov_mat <- matrix(NA_real_, n_dim, n_dim, dimnames = list(dimension_levels, dimension_levels))
+  diag(res_cor_mat) <- 1
+  for (d in dimension_levels) {
+    if (!is.null(sigma_draws_list[[d]])) {
+      res_cov_mat[d, d] <- mean(sigma_draws_list[[d]]^2, na.rm = TRUE)
     }
   }
 
-  # Compute residual covariances from sigma and rescor
-  if (length(sigma_draws_list) > 0 && length(rescor_draws_list) > 0) {
-    residual_cov_rows <- list()
-    residual_cov_matrix <- matrix(0, n_dim, n_dim)
-    rownames(residual_cov_matrix) <- dimension_levels
-    colnames(residual_cov_matrix) <- dimension_levels
+  for (i in 2:n_dim) {
+    for (j in 1:(i - 1)) {
+      d1 <- dimension_levels[j]
+      d2 <- dimension_levels[i]
+      s1 <- dim_suffixes[d1]
+      s2 <- dim_suffixes[d2]
+      rescor_cands <- unique(c(
+        paste0("rescor__", s1, "__", s2),
+        paste0("rescor__", s2, "__", s1),
+        paste0("rescor__", d1, "__", d2),
+        paste0("rescor__", d2, "__", d1),
+        paste0("rescor(", s1, ",", s2, ")"),
+        paste0("rescor(", s2, ",", s1, ")"),
+        paste0("rescor(", d1, ",", d2, ")"),
+        paste0("rescor(", d2, ",", d1, ")")
+      ))
+      cor_draws <- NULL
+      for (cand in rescor_cands) {
+        if (cand %in% param_names) {
+          cor_draws <- posterior::extract_variable(draws, cand)
+          break
+        }
+      }
+      if (!is.null(cor_draws)) {
+        res_cor_est <- mean(cor_draws, na.rm = TRUE)
+        res_cor_rows[[length(res_cor_rows) + 1L]] <- tibble::tibble(
+          dim1 = d1, dim2 = d2,
+          estimate = res_cor_est,
+          se = stats::sd(cor_draws, na.rm = TRUE),
+          lower = as.numeric(stats::quantile(cor_draws, probs[1], na.rm = TRUE)),
+          upper = as.numeric(stats::quantile(cor_draws, probs[2], na.rm = TRUE))
+        )
+        res_cor_mat[d1, d2] <- res_cor_est
+        res_cor_mat[d2, d1] <- res_cor_est
 
-    # Diagonal: variance
-    for (dim in dimension_levels) {
-      if (!is.null(sigma_draws_list[[dim]])) {
-        var_draws <- sigma_draws_list[[dim]]^2
-        residual_cov_matrix[dim, dim] <- mean(var_draws, na.rm = TRUE)
+        if (!is.null(sigma_draws_list[[d1]]) && !is.null(sigma_draws_list[[d2]])) {
+          cov_draws <- cor_draws * sigma_draws_list[[d1]] * sigma_draws_list[[d2]]
+          res_cov_est <- mean(cov_draws, na.rm = TRUE)
+          res_cov_rows[[length(res_cov_rows) + 1L]] <- tibble::tibble(
+            dim1 = d1, dim2 = d2,
+            estimate = res_cov_est,
+            se = stats::sd(cov_draws, na.rm = TRUE),
+            lower = as.numeric(stats::quantile(cov_draws, probs[1], na.rm = TRUE)),
+            upper = as.numeric(stats::quantile(cov_draws, probs[2], na.rm = TRUE))
+          )
+          res_cov_mat[d1, d2] <- res_cov_est
+          res_cov_mat[d2, d1] <- res_cov_est
+        }
+      }
+    }
+  }
+
+  if (length(res_cor_rows) > 0) {
+    result$residual_cor <- dplyr::bind_rows(res_cor_rows)
+    result$residual_cor_matrix <- res_cor_mat
+  }
+  if (length(res_cov_rows) > 0) {
+    result$residual_cov <- dplyr::bind_rows(res_cov_rows)
+    result$residual_cov_matrix <- res_cov_mat
+  }
+
+  # Resolve canonical grouping factors from VarCorr, then vc, then right-stripped sd_ names
+  raw_groups <- character(0)
+  vc_obj <- tryCatch(brms::VarCorr(model), error = function(e) NULL)
+  if (is.list(vc_obj) && length(vc_obj) > 0) {
+    raw_groups <- setdiff(names(vc_obj), "residual__")
+  }
+  if (length(raw_groups) == 0 && !is.null(vc) && "component" %in% names(vc)) {
+    raw_groups <- setdiff(unique(vc$component), "Residual")
+  }
+  if (length(raw_groups) == 0) {
+    sd_params <- grep("^sd_.*__", param_names, value = TRUE)
+    if (length(sd_params) > 0) {
+      dim_alts <- paste(unique(vapply(c(unname(dim_suffixes), dimension_levels), esc_re, character(1))), collapse = "|")
+      suffix_pat <- paste0("__(", dim_alts, ")(_Intercept)?$")
+      raw_groups <- unique(sub("^sd_", "", sub(suffix_pat, "", sd_params, perl = TRUE)))
+      raw_groups <- raw_groups[nzchar(raw_groups)]
+    }
+  }
+
+  for (raw_grp in raw_groups) {
+    clean_grp <- gsub("__", ":", raw_grp)
+    grp_draw_keys <- unique(c(gsub(":", "__", raw_grp), raw_grp, clean_grp))
+
+    # Extract SD draws per dimension for this grouping factor
+    sd_for_grp <- list()
+    for (d in dimension_levels) {
+      s <- dim_suffixes[d]
+      sd_cands <- unique(unlist(lapply(grp_draw_keys, function(gk) {
+        c(
+          paste0("sd_", gk, "__", s),
+          paste0("sd_", gk, "__", s, "_Intercept"),
+          paste0("sd_", gk, "__", d),
+          paste0("sd_", gk, "__", d, "_Intercept")
+        )
+      })))
+      for (cand in sd_cands) {
+        if (cand %in% param_names) {
+          sd_for_grp[[d]] <- posterior::extract_variable(draws, cand)
+          break
+        }
       }
     }
 
-    # Off-diagonal: covariance from correlation
+    cor_rows <- list()
+    cov_rows <- list()
+    cor_mat <- matrix(NA_real_, n_dim, n_dim, dimnames = list(dimension_levels, dimension_levels))
+    cov_mat <- matrix(0, n_dim, n_dim, dimnames = list(dimension_levels, dimension_levels))
+    diag(cor_mat) <- 1
+    for (d in dimension_levels) {
+      if (!is.null(sd_for_grp[[d]])) {
+        cov_mat[d, d] <- mean(sd_for_grp[[d]]^2, na.rm = TRUE)
+      }
+    }
+
     for (i in 2:n_dim) {
       for (j in 1:(i - 1)) {
-        dim1 <- dimension_levels[j]
-        dim2 <- dimension_levels[i]
+        d1 <- dimension_levels[j]
+        d2 <- dimension_levels[i]
+        s1 <- dim_suffixes[d1]
+        s2 <- dim_suffixes[d2]
 
-        key1 <- paste0(dim1, "_", dim2)
-        key2 <- paste0(dim2, "_", dim1)
-        cor_draws <- rescor_draws_list[[key1]]
-        if (is.null(cor_draws)) cor_draws <- rescor_draws_list[[key2]]
-
-        if (!is.null(cor_draws) &&
-          !is.null(sigma_draws_list[[dim1]]) &&
-          !is.null(sigma_draws_list[[dim2]])) {
-          cov_draws <- cor_draws * sigma_draws_list[[dim1]] * sigma_draws_list[[dim2]]
-
-          estimate <- mean(cov_draws, na.rm = TRUE)
-          se <- sd(cov_draws, na.rm = TRUE)
-          lower <- as.numeric(quantile(cov_draws, probs[1], na.rm = TRUE))
-          upper <- as.numeric(quantile(cov_draws, probs[2], na.rm = TRUE))
-
-          residual_cov_rows[[length(residual_cov_rows) + 1]] <- tibble::tibble(
-            dim1 = dim1,
-            dim2 = dim2,
-            estimate = estimate,
-            se = se,
-            lower = lower,
-            upper = upper
+        cor_cands <- unique(unlist(lapply(grp_draw_keys, function(gk) {
+          c(
+            paste0("cor_", gk, "__", s1, "__", s2),
+            paste0("cor_", gk, "__", s2, "__", s1),
+            paste0("cor_", gk, "__", s1, "_Intercept__", s2, "_Intercept"),
+            paste0("cor_", gk, "__", s2, "_Intercept__", s1, "_Intercept"),
+            paste0("cor_", gk, "__", d1, "__", d2),
+            paste0("cor_", gk, "__", d2, "__", d1),
+            paste0("cor_", gk, "(", s1, ",", s2, ")"),
+            paste0("cor_", gk, "(", s2, ",", s1, ")"),
+            paste0("cor_", gk, "[", s1, ",", s2, "]"),
+            paste0("cor_", gk, "[", s2, ",", s1, "]"),
+            paste0("cor_", gk, "[", d1, ",", d2, "]"),
+            paste0("cor_", gk, "[", d2, ",", d1, "]")
           )
+        })))
 
-          residual_cov_matrix[dim1, dim2] <- estimate
-          residual_cov_matrix[dim2, dim1] <- estimate
-        }
-      }
-    }
-
-    if (length(residual_cov_rows) > 0) {
-      result$residual_cov <- dplyr::bind_rows(residual_cov_rows)
-      result$residual_cov_matrix <- residual_cov_matrix
-    }
-  }
-
-  # Extract random effect correlations and convert to covariances
-  cor_params <- grep("^cor_", colnames(draws), value = TRUE)
-
-  if (length(cor_params) > 0) {
-    # Group correlation parameters by facet
-    cor_by_facet <- list()
-    sd_by_facet <- list()
-
-    for (param in cor_params) {
-      # Try different parameter name patterns
-      # Pattern 1: cor_Facet__dim1__dim2 (long-format style)
-      match1 <- regmatches(param, regexec("cor_([^_]+)__(.+)__(.+)", param))[[1]]
-      # Pattern 2: cor_Facet[dim1,dim2] (bracket style)
-      match2 <- regmatches(param, regexec("cor_([^\\[]+)\\[([^,]+),([^\\]]+)\\]", param))[[1]]
-
-      if (length(match1) == 4) {
-        facet <- match1[2]
-        dim1_raw <- match1[3]
-        dim2_raw <- match1[4]
-
-        # Map back to dimension names
-        dim1 <- NULL
-        dim2 <- NULL
-        for (d in names(dim_suffixes)) {
-          if (dim_suffixes[d] == dim1_raw || dim1_raw == d) dim1 <- d
-          if (dim_suffixes[d] == dim2_raw || dim2_raw == d) dim2 <- d
-        }
-        if (is.null(dim1)) dim1 <- dim1_raw
-        if (is.null(dim2)) dim2 <- dim2_raw
-
-        if (is.null(cor_by_facet[[facet]])) {
-          cor_by_facet[[facet]] <- list()
-        }
-
-        cor_draws <- tryCatch(
-          extract_variable(draws, param),
-          error = function(e) NULL
-        )
-
-        if (!is.null(cor_draws)) {
-          cor_by_facet[[facet]][[paste0(dim1, "_", dim2)]] <- list(
-            dim1 = dim1,
-            dim2 = dim2,
-            cor_draws = cor_draws
-          )
-        }
-      } else if (length(match2) == 4) {
-        facet <- match2[2]
-        dim1_raw <- match2[3]
-        dim2_raw <- match2[4]
-
-        dim1 <- NULL
-        dim2 <- NULL
-        for (d in names(dim_suffixes)) {
-          if (dim_suffixes[d] == dim1_raw || dim1_raw == d) dim1 <- d
-          if (dim_suffixes[d] == dim2_raw || dim2_raw == d) dim2 <- d
-        }
-        if (is.null(dim1)) dim1 <- dim1_raw
-        if (is.null(dim2)) dim2 <- dim2_raw
-
-        if (is.null(cor_by_facet[[facet]])) {
-          cor_by_facet[[facet]] <- list()
-        }
-
-        cor_draws <- tryCatch(
-          extract_variable(draws, param),
-          error = function(e) NULL
-        )
-
-        if (!is.null(cor_draws)) {
-          cor_by_facet[[facet]][[paste0(dim1, "_", dim2)]] <- list(
-            dim1 = dim1,
-            dim2 = dim2,
-            cor_draws = cor_draws
-          )
-        }
-      }
-    }
-
-    # Extract SD parameters for each facet and dimension
-    sd_params <- grep("^sd_", colnames(draws), value = TRUE)
-
-    for (param in sd_params) {
-      # Pattern: sd_Facet__dim
-      match <- regmatches(param, regexec("sd_([^_]+)__(.+)", param))[[1]]
-
-      if (length(match) == 3) {
-        facet <- match[2]
-        dim_raw <- match[3]
-
-        # Map back to dimension name
-        dim <- NULL
-        for (d in names(dim_suffixes)) {
-          if (dim_suffixes[d] == dim_raw || dim_raw == d) {
-            dim <- d
+        cor_draws <- NULL
+        for (cand in cor_cands) {
+          if (cand %in% param_names) {
+            cor_draws <- posterior::extract_variable(draws, cand)
             break
           }
         }
-        if (is.null(dim)) dim <- dim_raw
 
-        if (is.null(sd_by_facet[[facet]])) {
-          sd_by_facet[[facet]] <- list()
-        }
+        if (!is.null(cor_draws)) {
+          cor_est <- mean(cor_draws, na.rm = TRUE)
+          cor_rows[[length(cor_rows) + 1L]] <- tibble::tibble(
+            dim1 = d1, dim2 = d2,
+            estimate = cor_est,
+            se = stats::sd(cor_draws, na.rm = TRUE),
+            lower = as.numeric(stats::quantile(cor_draws, probs[1], na.rm = TRUE)),
+            upper = as.numeric(stats::quantile(cor_draws, probs[2], na.rm = TRUE))
+          )
+          cor_mat[d1, d2] <- cor_est
+          cor_mat[d2, d1] <- cor_est
 
-        sd_draws <- tryCatch(
-          extract_variable(draws, param),
-          error = function(e) NULL
-        )
-
-        if (!is.null(sd_draws)) {
-          sd_by_facet[[facet]][[dim]] <- sd_draws
+          if (!is.null(sd_for_grp[[d1]]) && !is.null(sd_for_grp[[d2]])) {
+            cov_draws <- cor_draws * sd_for_grp[[d1]] * sd_for_grp[[d2]]
+            cov_est <- mean(cov_draws, na.rm = TRUE)
+            cov_rows[[length(cov_rows) + 1L]] <- tibble::tibble(
+              dim1 = d1, dim2 = d2,
+              estimate = cov_est,
+              se = stats::sd(cov_draws, na.rm = TRUE),
+              lower = as.numeric(stats::quantile(cov_draws, probs[1], na.rm = TRUE)),
+              upper = as.numeric(stats::quantile(cov_draws, probs[2], na.rm = TRUE))
+            )
+            cov_mat[d1, d2] <- cov_est
+            cov_mat[d2, d1] <- cov_est
+          }
         }
       }
     }
 
-    # Convert correlations to covariances for each facet
-    for (facet in names(cor_by_facet)) {
-      cov_rows <- list()
-      n_facet_dim <- length(unique(unlist(lapply(cor_by_facet[[facet]], function(x) c(x$dim1, x$dim2)))))
-
-      # Get all dimensions for this facet
-      facet_dims <- unique(unlist(lapply(cor_by_facet[[facet]], function(x) c(x$dim1, x$dim2))))
-
-      # Build covariance matrix for this facet
-      cov_matrix <- matrix(0, length(facet_dims), length(facet_dims))
-      rownames(cov_matrix) <- facet_dims
-      colnames(cov_matrix) <- facet_dims
-
-      # Fill diagonal with variances
-      for (dim in facet_dims) {
-        sd_param_name <- paste0(dim, "_Intercept")
-        if (is.null(sd_by_facet[[facet]][[sd_param_name]])) {
-          sd_param_name <- dim
-        }
-
-        if (!is.null(sd_by_facet[[facet]][[sd_param_name]])) {
-          sd_draws <- sd_by_facet[[facet]][[sd_param_name]]
-          var_draws <- sd_draws^2
-          cov_matrix[dim, dim] <- mean(var_draws, na.rm = TRUE)
-        }
-      }
-
-      # Fill off-diagonal with covariances
-      for (key in names(cor_by_facet[[facet]])) {
-        cor_info <- cor_by_facet[[facet]][[key]]
-        dim1 <- cor_info$dim1
-        dim2 <- cor_info$dim2
-        cor_draws <- cor_info$cor_draws
-
-        # Get SDs for both dimensions
-        sd1_name <- paste0(dim1, "_Intercept")
-        if (is.null(sd_by_facet[[facet]][[sd1_name]])) sd1_name <- dim1
-        sd2_name <- paste0(dim2, "_Intercept")
-        if (is.null(sd_by_facet[[facet]][[sd2_name]])) sd2_name <- dim2
-
-        sd1_draws <- sd_by_facet[[facet]][[sd1_name]]
-        sd2_draws <- sd_by_facet[[facet]][[sd2_name]]
-
-        if (!is.null(sd1_draws) && !is.null(sd2_draws)) {
-          cov_draws <- cor_draws * sd1_draws * sd2_draws
-
-          estimate <- mean(cov_draws, na.rm = TRUE)
-          se <- sd(cov_draws, na.rm = TRUE)
-          lower <- as.numeric(quantile(cov_draws, probs[1], na.rm = TRUE))
-          upper <- as.numeric(quantile(cov_draws, probs[2], na.rm = TRUE))
-
-          cov_rows[[length(cov_rows) + 1]] <- tibble::tibble(
-            dim1 = dim1,
-            dim2 = dim2,
-            estimate = estimate,
-            se = se,
-            lower = lower,
-            upper = upper
-          )
-
-          cov_matrix[dim1, dim2] <- estimate
-          cov_matrix[dim2, dim1] <- estimate
-        }
-      }
-
-      if (length(cov_rows) > 0) {
-        result$random_effect_cov[[facet]] <- dplyr::bind_rows(cov_rows)
-        result$random_effect_cov_matrix[[facet]] <- cov_matrix
-      }
+    if (length(cor_rows) > 0) {
+      result$random_effect_cor[[clean_grp]] <- dplyr::bind_rows(cor_rows)
+      result$random_effect_cor_matrix[[clean_grp]] <- cor_mat
+    }
+    if (length(cov_rows) > 0) {
+      result$random_effect_cov[[clean_grp]] <- dplyr::bind_rows(cov_rows)
+      result$random_effect_cov_matrix[[clean_grp]] <- cov_mat
     }
   }
 

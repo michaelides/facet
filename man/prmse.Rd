@@ -18,7 +18,7 @@ prmse(
 )
 }
 \arguments{
-\item{dstudy_obj}{A dstudy object from \code{\link{dstudy()}}}
+\item{dstudy_obj}{A dstudy object from \code{\link[=dstudy]{dstudy()}}}
 
 \item{include_composite}{Logical. If TRUE, adds a Composite row with summary
 metrics. Default FALSE. The Composite row shows composite reliability (G/Phi)
@@ -39,12 +39,14 @@ for credible intervals (brms estimator only). Default is \code{c(0.025, 0.975)} 
 
 \item{weights}{Numeric vector of weights for computing composite coefficients.
 Length must match the number of dimensions. Default NULL uses weights from dstudy.
-When alternative weights are provided, all calculations are performed using
-posterior draws to properly propagate uncertainty.}
+Alternative weights use posterior draws for brms and deterministic point
+estimates for ANOVA. No pseudo-posterior is generated for frequentist estimates.}
 
 \item{optimize}{Character string specifying optimization method. One of:
 \describe{
-\item{"composite"}{Maximize composite reliability via generalized eigenvalue}
+\item{"composite"}{Maximize matrix-based composite reliability with nonnegative
+weights summing to one, including boundary solutions. Mixed-sign unconstrained
+solutions use an exact active-support search, limited to 10 dimensions.}
 \item{"subscale"}{Maximize VAR for subscales (per-subscale and minimax)}
 \item{"tuning"}{Grid search guided by VAR diagnostics}
 }
@@ -196,10 +198,12 @@ global multivariate profile reliability:
 
 \deqn{\text{PRMSE}_{MV} = \frac{\mathrm{tr}(\Sigma_\tau \Sigma_{\text{obs}}^{-1} \Sigma_\tau)}{\mathrm{tr}(\Sigma_\tau)}}
 
-This trace equals the matrix analog of a squared canonical correlation and
-always satisfies \eqn{\text{PRMSE}_{MV} \geq \text{PRMSE}_P[d]} for any
-dimension \eqn{d} (by Cauchy-Schwarz on the Cholesky factor of
-\eqn{\Sigma_{\text{obs}}^{-1/2}\Sigma_\tau}).
+This trace is the universe-score-variance-weighted average of the
+dimension-level \code{prmse_p} values:
+\eqn{\text{PRMSE}_{MV} = \sum_d \Sigma_{\tau,dd} \text{PRMSE}_P[d] / \sum_d \Sigma_{\tau,dd}},
+so it always lies between \eqn{\min_d \text{PRMSE}_P[d]} and
+\eqn{\max_d \text{PRMSE}_P[d]} (and satisfies
+\eqn{\text{PRMSE}_{MV} \ge \sum_d \Sigma_{\tau,dd} \text{PRMSE}_S[d] / \sum_d \Sigma_{\tau,dd}}).
 
 \strong{Relationship to PRMSE_S:} When dimensions are uncorrelated (all off-diagonal
 covariances = 0), the matrices become diagonal and PRMSE_P simplifies to PRMSE_S.

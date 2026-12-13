@@ -149,8 +149,12 @@ test_that("prmse with include_composite CI values are ordered correctly", {
   d <- dstudy(gu, n = list(person = 10), weights = c(A = 1, B = 1))
 
   result <- prmse(d, include_composite = TRUE, ci = c("prmse", "var"))
-  expect_true(all(result$var_rel_LL < result$var_rel_UL))
-  expect_true(all(result$prmse_c_rel_LL < result$prmse_c_rel_UL))
+  sub <- result[result$dim != "Composite", ]
+  expect_true(all(sub$var_rel_LL < sub$var_rel_UL))
+  expect_true(all(sub$prmse_c_rel_LL < sub$prmse_c_rel_UL))
+  comp <- result[result$dim == "Composite", ]
+  expect_equal(comp$var_rel, 1.0)
+  expect_equal(comp$prmse_c_rel, 1.0)
 })
 
 # =============================================================================
@@ -246,7 +250,8 @@ test_that("prmse with include_composite works with sweep dstudy objects", {
 
   result <- prmse(d_sweep, include_composite = TRUE)
   expect_s3_class(result, "tbl_df")
-  expect_equal(nrow(result), 2)
+  expect_equal(nrow(result), 3)
+  expect_true("Composite" %in% result$dim)
   expect_true(all(c("dim", "prmse_c_rel", "prmse_c_abs", "var_rel", "var_abs") %in% names(result)))
 })
 
@@ -312,7 +317,8 @@ test_that("prmse sweep with CIs produces CI columns", {
   result <- prmse(d_sweep, include_composite = TRUE, ci = c("prmse", "var"))
   expect_true("prmse_c_rel_LL" %in% names(result))
   expect_true("var_rel_LL" %in% names(result))
-  expect_true(all(result$var_rel_LL < result$var_rel_UL))
+  sub <- result[result$dim != "Composite", ]
+  expect_true(all(sub$var_rel_LL < sub$var_rel_UL))
 })
 
 test_that("prmse works with custom probs", {
@@ -341,8 +347,10 @@ test_that("prmse works with custom probs", {
   result_95 <- prmse(d, include_composite = TRUE, ci = "var", probs = c(0.025, 0.975))
   result_90 <- prmse(d, include_composite = TRUE, ci = "var", probs = c(0.05, 0.95))
 
-  width_95 <- result_95$var_rel_UL - result_95$var_rel_LL
-  width_90 <- result_90$var_rel_UL - result_90$var_rel_LL
+  sub_95 <- result_95[result_95$dim != "Composite", ]
+  sub_90 <- result_90[result_90$dim != "Composite", ]
+  width_95 <- sub_95$var_rel_UL - sub_95$var_rel_LL
+  width_90 <- sub_90$var_rel_UL - sub_90$var_rel_LL
 
   expect_true(all(width_90 < width_95))
 })
@@ -1090,7 +1098,7 @@ test_that("H3: prmse_p_rel equals diagonal slice of Sigma_tau Sigma_obs^-1 Sigma
 # posterior draws). The H4 check uses brms so the trace is actually
 # computed. For aov, we verify only that the attribute is set (with NA)
 # and document the asymmetry.
-test_that("H4a: aov prmse_mv_rel attribute is set (NA for aov)", {
+test_that("H4a: aov prmse_mv_rel equals trace formula (with NA credible bounds)", {
   fixture <- build_haberman_fixture()
   g <- gstudy(
     mvbind(A, B, C) ~ (1 | person) + (1 | item),
@@ -1100,10 +1108,15 @@ test_that("H4a: aov prmse_mv_rel attribute is set (NA for aov)", {
   d <- dstudy(g, n = list(item = 10), weights = c(A = 1, B = 1, C = 1))
 
   result <- suppressWarnings(prmse(d))
-  # The attribute should be set, even if the value is NA for aov
-  expect_true(!is.null(attr(result, "prmse_mv_rel")))
-  # For aov, no draws are available, so the value is NA
-  expect_true(is.na(as.numeric(attr(result, "prmse_mv_rel")["mean"])))
+  mv_attr <- attr(result, "prmse_mv_rel")
+  expect_true(!is.null(mv_attr))
+  expect_true(is.finite(as.numeric(mv_attr["mean"])))
+  expect_true(is.na(as.numeric(mv_attr["LL"])))
+  expect_true(is.na(as.numeric(mv_attr["UL"])))
+
+  # Trace equals variance-weighted average of PRMSE_P[d], so lies in [min, max]
+  expect_gte(as.numeric(mv_attr["mean"]), min(result$prmse_p_rel) - 1e-10)
+  expect_lte(as.numeric(mv_attr["mean"]), max(result$prmse_p_rel) + 1e-10)
 })
 
 test_that("H4b: brms prmse_mv_rel equals trace formula (when draws available)", {
@@ -1122,13 +1135,13 @@ test_that("H4b: brms prmse_mv_rel equals trace formula (when draws available)", 
   d <- dstudy(g, n = list(item = 4), weights = c(A = 1, B = 1, C = 1))
   result <- suppressWarnings(prmse(d))
 
-  # prmse_mv_rel should be a finite value (not NA) for brms
+  # prmse_mv_rel should be a finite value (not NA) for brms and lie within the
+  # convex hull of the per-subscale prmse_p_rel values
   mv_val <- as.numeric(attr(result, "prmse_mv_rel")["mean"])
   expect_true(is.finite(mv_val))
-  # For a brms fit with default diagonal Person effects and equal weights,
-  # prmse_mv_rel should equal prmse_s_rel (each subscale has identical
-  # structure so the trace equals the diagonal entries)
-  expect_equal(mv_val, result$prmse_s_rel[1], tolerance = 0.1)
+  expect_gte(mv_val, min(result$prmse_p_rel) - 0.05)
+  expect_lte(mv_val, max(result$prmse_p_rel) + 0.05)
+  expect_equal(mv_val, mean(result$prmse_s_rel), tolerance = 0.15)
 })
 
 # --- H5: VAR = PRMSE_S / PRMSE_C -------------------------------------------
@@ -1262,11 +1275,12 @@ test_that("H9: prmse_p_rel >= prmse_s_rel (Cauchy-Schwarz invariant)", {
   }
 })
 
-# --- H10: PRMSE_MV >= PRMSE_P (trace >= diagonal slice) --------------------
+# --- H10: PRMSE_MV is a variance-weighted convex combination of PRMSE_P ------
 #
-# Uses brms estimator because the aov estimator does not compute
-# prmse_mv_rel (it requires posterior draws).
-test_that("H10: prmse_mv_rel (trace) >= prmse_p_rel (diagonal slice) [brms]", {
+# PRMSE_MV = tr(Sigma_tau Sigma_obs^-1 Sigma_tau) / tr(Sigma_tau)
+#          = sum_d Sigma_tau[d,d] * PRMSE_P[d] / sum_d Sigma_tau[d,d],
+# so it always lies between min(PRMSE_P) and max(PRMSE_P).
+test_that("H10: prmse_mv_rel lies within [min(prmse_p_rel), max(prmse_p_rel)] [brms]", {
   skip_if_not_installed("brms")
   skip_on_cran()
 
@@ -1285,11 +1299,9 @@ test_that("H10: prmse_mv_rel (trace) >= prmse_p_rel (diagonal slice) [brms]", {
   mv_rel <- as.numeric(attr(result, "prmse_mv_rel")["mean"])
   expect_true(is.finite(mv_rel))
 
-  # Trace >= each diagonal slice (matrix analog of Cauchy-Schwarz)
-  for (d_name in c("A", "B", "C")) {
-    p_val <- result$prmse_p_rel[result$dim == d_name]
-    expect_gte(mv_rel, p_val - 0.05)
-  }
+  p_vals <- result$prmse_p_rel[result$dim %in% c("A", "B", "C")]
+  expect_gte(mv_rel, min(p_vals) - 0.02)
+  expect_lte(mv_rel, max(p_vals) + 0.02)
 })
 
 # --- H11: Cross-estimator consistency (aov vs brms) --------------------------
@@ -1325,4 +1337,186 @@ test_that("H11: aov and brms estimators give consistent prmse_c_rel", {
     brms_val <- r_brms$prmse_c_rel[r_brms$dim == d_name]
     expect_equal(aov_val, brms_val, tolerance = 0.15)
   }
+})
+
+# =============================================================================
+# P1-A (R2-P1-2, subsumes BUG-5): composite row leak + error covariances
+#
+# Fixtures use estimator = "aov" with set_rescor(TRUE) and a (1 | p | person)
+# term, which is the only aov configuration that populates
+# model$correlations (see P1-D). No brms / Stan needed.
+# =============================================================================
+
+# Correlated dimensions: shared person effect AND shared residual noise, so
+# both Sigma_tau and Sigma_delta have non-zero off-diagonals.
+build_p1a_correlated_fixture <- function() {
+  set.seed(1)
+  np <- 40
+  pe <- rnorm(np, 0, 2)
+  e <- rnorm(np * 4, 0, 1)
+  d <- data.frame(
+    person = factor(rep(seq_len(np), each = 4)),
+    item = factor(rep(1:4, np))
+  )
+  d$A <- pe[as.integer(d$person)] + e + rnorm(np * 4, 0, 0.5)
+  d$B <- 0.6 * pe[as.integer(d$person)] + 0.8 * e + rnorm(np * 4, 0, 0.5)
+  d
+}
+
+# Near-independent dimensions: each subscore carries information the composite
+# does not, so VAR > 1 is attainable for both.
+build_p1a_independent_fixture <- function() {
+  set.seed(11)
+  np <- 40
+  pe1 <- rnorm(np, 0, 2)
+  pe2 <- rnorm(np, 0, 1.2)
+  d <- data.frame(
+    person = factor(rep(seq_len(np), each = 4)),
+    item = factor(rep(1:4, np))
+  )
+  d$A <- pe1[as.integer(d$person)] + rnorm(np * 4, 0, 1)
+  d$B <- pe2[as.integer(d$person)] + rnorm(np * 4, 0, 1)
+  d
+}
+
+fit_p1a_dstudy <- function(data) {
+  g <- suppressWarnings(gstudy(
+    mvbind(A, B) ~ (1 | p | person) + (1 | item) + set_rescor(TRUE),
+    data = data,
+    estimator = "aov"
+  ))
+  list(
+    gstudy = g,
+    dstudy = dstudy(g, n = list(person = 40, item = 4), weights = c(A = 1, B = 1))
+  )
+}
+
+test_that("P1-A: compute_var_for_weights excludes the constant Composite entry", {
+  fit <- fit_p1a_dstudy(build_p1a_correlated_fixture())
+
+  var_values <- facet:::compute_var_for_weights(c(A = 0.5, B = 0.5), fit$dstudy, "rel")
+  expect_named(var_values, c("A", "B"))
+  expect_false("Composite" %in% names(var_values))
+
+  var_abs_values <- facet:::compute_var_for_weights(c(A = 0.5, B = 0.5), fit$dstudy, "abs")
+  expect_named(var_abs_values, c("A", "B"))
+})
+
+test_that("P1-A: user-facing Composite row is still returned by prmse", {
+  fit <- fit_p1a_dstudy(build_p1a_correlated_fixture())
+
+  metrics <- facet:::recalculate_var_with_weights(
+    fit$dstudy,
+    weights = c(A = 0.5, B = 0.5),
+    dims = c("A", "B"),
+    ci = NULL,
+    probs = c(0.025, 0.975),
+    n = NULL
+  )
+
+  expect_equal(nrow(metrics), 3)
+  expect_equal(metrics$dim[3], "Composite")
+  expect_equal(unname(metrics$var_rel[3]), 1)
+  expect_equal(unname(metrics$var_abs[3]), 1)
+})
+
+test_that("BUG-5: extract_variance_matrices fills error covariance off-diagonals", {
+  fit <- fit_p1a_dstudy(build_p1a_correlated_fixture())
+
+  set.seed(7)
+  mats <- facet:::extract_variance_matrices(fit$dstudy, use_posterior_mean = TRUE)
+
+  res_cor <- fit$gstudy$model$correlations$residual_cor$estimate
+  expect_true(abs(res_cor) > 0.3)
+
+  vc <- fit$gstudy$model$variance_components
+  res_var <- vapply(
+    c("A", "B"),
+    function(d) vc$var[vc$dim == d & vc$component == "Residual"][1],
+    numeric(1)
+  )
+  sf_res <- facet:::compute_residual_divisor(
+    fit$dstudy$residual_is, fit$dstudy$n, fit$dstudy$object
+  )
+  expected_cov <- res_cor * sqrt(res_var[["A"]]) * sqrt(res_var[["B"]]) / sf_res
+
+  # Non-zero, correctly signed, symmetric, and equal to cor * sd * sd / scale
+  # factor up to the pseudo-draw noise of the aov path.
+  expect_gt(abs(mats$Sigma_delta[1, 2]), 0)
+  expect_equal(mats$Sigma_delta[1, 2], expected_cov, tolerance = 0.05)
+  expect_equal(mats$Sigma_delta_abs[1, 2], expected_cov, tolerance = 0.05)
+  expect_equal(sign(mats$Sigma_delta[1, 2]), sign(res_cor))
+  expect_true(isSymmetric(mats$Sigma_delta))
+  expect_true(isSymmetric(mats$Sigma_delta_abs))
+  expect_true(all(eigen(mats$Sigma_delta)$values > 0))
+
+  # Universe off-diagonals keep working
+  expect_gt(abs(mats$Sigma_tau[1, 2]), 0)
+})
+
+test_that("BUG-5: composite weights optimize the covariance-aware objective", {
+  fit <- fit_p1a_dstudy(build_p1a_correlated_fixture())
+
+  set.seed(7)
+  mats <- facet:::extract_variance_matrices(fit$dstudy, use_posterior_mean = TRUE)
+
+  Sigma_tau <- mats$Sigma_tau
+  Sigma_delta <- mats$Sigma_delta
+  Sigma_delta_diag <- diag(diag(Sigma_delta))
+  dimnames(Sigma_delta_diag) <- dimnames(Sigma_delta)
+
+  obj_full <- function(w) {
+    as.numeric(t(w) %*% Sigma_tau %*% w) /
+      as.numeric(t(w) %*% (Sigma_tau + Sigma_delta) %*% w)
+  }
+  obj_diag <- function(w) {
+    as.numeric(t(w) %*% Sigma_tau %*% w) /
+      as.numeric(t(w) %*% (Sigma_tau + Sigma_delta_diag) %*% w)
+  }
+
+  w_full <- facet:::solve_generalized_eigenvalue(
+    Sigma_tau, Sigma_tau + Sigma_delta, c("A", "B")
+  )$weights
+  # Pre-fix behaviour: error covariances dropped from Sigma_delta
+  w_diag <- facet:::solve_generalized_eigenvalue(
+    Sigma_tau, Sigma_tau + Sigma_delta_diag, c("A", "B")
+  )$weights
+
+  # The covariance-aware weights really are better under the true objective,
+  # and the independence-of-errors solution overstated its own reliability.
+  expect_gt(obj_full(w_full), obj_full(w_diag))
+  expect_gt(obj_diag(w_diag) - obj_full(w_diag), 0.02)
+
+  # Returned weights are within 0.01 of the best positive-weight solution.
+  # (The residual gap is the positive-weight clipping tracked as P2-N.)
+  grid <- seq(0.01, 0.99, by = 0.01)
+  best <- max(vapply(grid, function(w) obj_full(c(w, 1 - w)), numeric(1)))
+  expect_lt(best - obj_full(w_full), 0.01)
+
+  set.seed(7)
+  opt <- suppressWarnings(prmse(fit$dstudy, optimize = "composite"))
+  expect_equal(opt$weights[["A"]], w_full[["A"]], tolerance = 0.05)
+  expect_equal(opt$composite_reliability, obj_full(opt$weights), tolerance = 1e-6)
+})
+
+test_that("P1-A: viable solutions are reachable for tuning and subscale methods", {
+  fit <- fit_p1a_dstudy(build_p1a_independent_fixture())
+
+  set.seed(3)
+  tuned <- suppressWarnings(prmse(fit$dstudy, optimize = "tuning", grid_resolution = 0.2))
+
+  expect_gt(tuned$n_viable, 0)
+  expect_true(any(tuned$grid_results$all_viable))
+  expect_true(tuned$best$all_viable)
+  # min_VAR is no longer pinned at the constant composite value of 1
+  expect_gt(length(unique(round(tuned$grid_results$min_VAR, 6))), 1)
+  expect_false("Composite" %in% names(tuned$grid_results))
+
+  set.seed(3)
+  sub <- suppressWarnings(prmse(fit$dstudy, optimize = "subscale"))
+
+  expect_true(sub$minimax$all_viable)
+  expect_gt(sub$minimax$min_var, 1)
+  expect_named(sub$per_subscale$A$all_var, c("A", "B"))
+  expect_true(any(sub$comparison$all_viable))
 })

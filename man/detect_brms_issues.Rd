@@ -12,18 +12,10 @@ detect_brms_issues(model, vc = NULL)
 \item{vc}{Optional variance components tibble (to avoid re-extraction).}
 }
 \value{
-A list with components:
-\item{high_rhat}{Logical indicating if R-hat > 1.05 was detected}
-\item{high_rhat_components}{Character vector of components with high R-hat}
-\item{low_bulk_ess}{Logical indicating if low Bulk ESS was detected}
-\item{low_bulk_ess_components}{Character vector of components with low Bulk ESS}
-\item{low_tail_ess}{Logical indicating if low Tail ESS was detected}
-\item{low_tail_ess_components}{Character vector of components with low Tail ESS}
-\item{treedepth_exceeded}{Logical indicating if max treedepth was exceeded}
-\item{treedepth_count}{Number of iterations that hit max treedepth}
+A list of detected diagnostic issues.
 }
 \description{
-Checks for low ESS, high R-hat, and treedepth issues in brms models.
-ESS threshold is 100 per chain.
+Checks for low ESS, high R-hat, divergent transitions, treedepth saturation,
+and low E-BFMI in brms models. ESS threshold is 100 per chain.
 }
 \keyword{internal}

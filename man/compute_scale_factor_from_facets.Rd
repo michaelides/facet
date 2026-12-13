@@ -4,7 +4,12 @@
 \alias{compute_scale_factor_from_facets}
 \title{Compute Scale Factor for D-Study Variance Component}
 \usage{
-compute_scale_factor_from_facets(facets, n, object_spec = NULL)
+compute_scale_factor_from_facets(
+  facets,
+  n,
+  object_spec = NULL,
+  nested_info = NULL
+)
 }
 \arguments{
 \item{facets}{Character vector of facet names in the component.}

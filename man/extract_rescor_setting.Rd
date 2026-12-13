@@ -4,16 +4,22 @@
 \alias{extract_rescor_setting}
 \title{Extract set_rescor Setting from Formula}
 \usage{
-extract_rescor_setting(formula)
+extract_rescor_setting(formula, default = FALSE)
 }
 \arguments{
 \item{formula}{A formula object.}
+
+\item{default}{Value to return when the formula does not mention
+\code{set_rescor()}. The multivariate aov path passes \code{TRUE} to match brms,
+which sets \code{rescor} to \code{TRUE} by default for \code{mvbind()} models; leaving it
+\code{FALSE} there meant the same formula produced covariance-aware composites
+under brms and independence-assuming ones under aov (P1-D).}
 }
 \value{
-Logical indicating whether to estimate residual correlations (default FALSE).
+Logical indicating whether to estimate residual correlations.
 }
 \description{
 Parses the formula to detect if brms::set_rescor() is specified and returns its value.
-Returns FALSE by default (no residual correlations) if not specified.
+When the formula says nothing, \code{default} is returned.
 }
 \keyword{internal}

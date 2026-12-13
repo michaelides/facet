@@ -296,17 +296,17 @@ Understanding variance component estimation requires understanding Expected Mean
 
 ### Deriving EMS: Person $\times$ Item Design
 
-Consider a balanced design where $n_p$ persons each respond to $n_i$ items. The ANOVA table is:
+Consider a balanced single-observation-per-cell design where $n_p$ persons each respond to $n_i$ items. Because there is one observation per $(p, i)$ cell, the person $\times$ item interaction and residual error are confounded into a single residual variance component $\sigma^2_{pi,e}$. The ANOVA table is:
 
 | Source | df | SS | MS | EMS |
 |--------|-----|-----|-----|-----|
-| Person ($p$) | $n_p - 1$ | $SS_p$ | $MS_p$ | $\sigma^2_e + n_i\sigma^2_{pi} + n_i\sigma^2_p$ |
-| Item ($i$) | $n_i - 1$ | $SS_i$ | $MS_i$ | $\sigma^2_e + n_p\sigma^2_{pi} + n_p\sigma^2_i$ |
-| $p \times i$ | $(n_p-1)(n_i-1)$ | $SS_{pi}$ | $MS_{pi}$ | $\sigma^2_e + \sigma^2_{pi}$ |
+| Person ($p$) | $n_p - 1$ | $SS_p$ | $MS_p$ | $\sigma^2_{pi,e} + n_i\sigma^2_p$ |
+| Item ($i$) | $n_i - 1$ | $SS_i$ | $MS_i$ | $\sigma^2_{pi,e} + n_p\sigma^2_i$ |
+| Residual ($pi, e$) | $(n_p-1)(n_i-1)$ | $SS_{pi,e}$ | $MS_{pi,e}$ | $\sigma^2_{pi,e}$ |
 
 **Derivation of EMS for Person Effect:**
 
-The model is $X_{pi} = \mu + \mu_p + \mu_i + \mu_{pi} + e_{pi}$.
+The model is $X_{pi} = \mu + \mu_p + \mu_i + e_{pi}$, where $e_{pi}$ absorbs both the person $\times$ item interaction and undifferentiated error ($\text{Var}(e_{pi}) = \sigma^2_{pi,e}$).
 
 The person sum of squares is:
 
@@ -318,62 +318,54 @@ The expected value of $SS_p$ requires computing $E(\bar{X}_p - \bar{X})^2$.
 
 First, express $\bar{X}_p$ in terms of the model:
 
-$$\bar{X}_p = \mu + \mu_p + \bar{\mu}_i + \bar{\mu}_{pi} + \bar{e}_p$$
+$$\bar{X}_p = \mu + \mu_p + \bar{\mu}_i + \bar{e}_p$$
 
 where bars indicate averaging over items.
 
-For random effects, $E(\mu_p^2) = \sigma^2_p$, $E(\mu_i^2) = \sigma^2_i$, $E(\mu_{pi}^2) = \sigma^2_{pi}$, and $E(e_{pi}^2) = \sigma^2_e$.
+For random effects, $E(\mu_p^2) = \sigma^2_p$, $E(\mu_i^2) = \sigma^2_i$, and $E(e_{pi}^2) = \sigma^2_{pi,e}$.
 
 After algebraic manipulation:
 
-$$E(MS_p) = E\left(\frac{SS_p}{n_p-1}\right) = \sigma^2_e + n_i\sigma^2_{pi} + n_i\sigma^2_p$$
+$$E(MS_p) = E\left(\frac{SS_p}{n_p-1}\right) = \sigma^2_{pi,e} + n_i\sigma^2_p$$
 
-The key insight is that the person mean square contains variance from three sources: residual error, the person $\times$ item interaction (multiplied by $n_i$ because each person mean averages over $n_i$ items), and person variance (also multiplied by $n_i$).
+The key insight is that the person mean square combines two variance sources: the residual/interaction term (with coefficient 1) and person variance (multiplied by $n_i$).
 
-**Why the EMS has those three terms — the intuition.** When you compute the variance of a person's mean across $n_i$ items, the random part of the score gets averaged out. Specifically: residual error ($\sigma^2_e$) shrinks by a factor of $n_i$ because each person sees $n_i$ items and the errors partially cancel. The person $\times$ item interaction also shrinks by a factor of $n_i$, because the interaction is a random component that varies from item to item and therefore averages out across items. The *person* effect, however, is *constant* across items — so it does not shrink at all in the mean; it is multiplied by $n_i$ in the mean square (a mean square is the sum of squares divided by df, and the sum of squares of a constant effect across $n_i$ items scales as $n_i$). So $E(MS_p)$ is $\sigma^2_e + n_i \sigma^2_{pi} + n_i \sigma^2_p$: each piece of the equation is a different combination of "shrinks by averaging" and "stays constant across items."
+**Why the EMS has those coefficients — the intuition.** When you average a person's scores across $n_i$ items, random cell-level error $e_{pi}$ (including person $\times$ item interaction) shrinks in variance by a factor of $n_i$ (to $\sigma^2_{pi,e}/n_i$). Multiplying by $n_i$ in $SS_p = n_i \sum_p (\bar{X}_p - \bar{X})^2$ cancels that $1/n_i$, leaving coefficient $1$ on $\sigma^2_{pi,e}$. The *person* effect $\mu_p$, however, is *constant* across all $n_i$ items, so its variance does not shrink in $\bar{X}_p$ and therefore scales by $n_i$ in $E(MS_p) = \sigma^2_{pi,e} + n_i \sigma^2_p$. (If each $(p, i)$ cell had $n_r > 1$ replications, $\sigma^2_{pi}$ and $\sigma^2_e$ would separate and $E(MS_p) = \sigma^2_e + n_r \sigma^2_{pi} + n_i n_r \sigma^2_p$.)
 
 ### Solving EMS Equations
 
 Given the EMS, we solve for variance components algebraically:
 
-1. Start from the bottom of the ANOVA table (highest-order interaction)
+1. Start from the bottom of the ANOVA table (highest-order interaction / residual)
 2. Subtract appropriate mean squares to isolate components
 
-For the $p \times i$ design:
+For the single-observation $p \times i$ design:
 
-$$\hat{\sigma}^2_{pi} = \frac{MS_{pi} - MS_e}{1}$$
-
-In practice, $MS_{pi}$ is the lowest-order term, so:
-
-$$\hat{\sigma}^2_{pi} = MS_{pi} - MS_{residual}$$
-
-But in balanced designs, we estimate:
-
-$$\hat{\sigma}^2_{pi} = MS_{pi} - MS_{residual}$$
+$$\hat{\sigma}^2_{pi,e} = MS_{pi,e}$$
 
 For person variance:
 
-$$\hat{\sigma}^2_p = \frac{MS_p - MS_{pi}}{n_i}$$
+$$\hat{\sigma}^2_p = \frac{MS_p - MS_{pi,e}}{n_i}$$
 
 For item variance:
 
-$$\hat{\sigma}^2_i = \frac{MS_i - MS_{pi}}{n_p}$$
+$$\hat{\sigma}^2_i = \frac{MS_i - MS_{pi,e}}{n_p}$$
 
 ### EMS for Three-Facet Designs
 
-> **Note.** The EMS table below is for a **fully crossed** Person $\times$ Item $\times$ Rater design in which every rater rates every person on every item. The `brennan` dataset analyzed later in this vignette is *not* fully crossed (Rater is nested within Task), so its EMS table is different; see the next subsection.
+> **Note.** The EMS table below is for a **fully crossed** Person $\times$ Item $\times$ Rater design in which every rater rates every person on every item (one observation per cell, so $\sigma^2_{pir,e}$ confounds the three-way interaction with residual error). The `brennan` dataset analyzed later in this vignette is *not* fully crossed (Rater is nested within Task), so its EMS table is different; see the next subsection.
 
 For a fully crossed person $\times$ item $\times$ rater design ($p \times i \times r$), the EMS becomes more complex:
 
 | Source | EMS |
 |--------|-----|
-| Person ($p$) | $\sigma^2_e + n_r\sigma^2_{pir} + n_i\sigma^2_{pr} + n_r\sigma^2_{pi} + n_i n_r\sigma^2_p$ |
-| Item ($i$) | $\sigma^2_e + n_r\sigma^2_{pir} + n_p\sigma^2_{ir} + n_r\sigma^2_{pi} + n_p n_r\sigma^2_i$ |
-| Rater ($r$) | $\sigma^2_e + n_i\sigma^2_{pir} + n_p\sigma^2_{ir} + n_i\sigma^2_{pr} + n_p n_i\sigma^2_r$ |
-| $p \times i$ | $\sigma^2_e + n_r\sigma^2_{pir} + n_r\sigma^2_{pi}$ |
-| $p \times r$ | $\sigma^2_e + n_i\sigma^2_{pir} + n_i\sigma^2_{pr}$ |
-| $i \times r$ | $\sigma^2_e + n_p\sigma^2_{pir} + n_p\sigma^2_{ir}$ |
-| $p \times i \times r$ | $\sigma^2_e + \sigma^2_{pir}$ |
+| Person ($p$) | $\sigma^2_{pir,e} + n_r\sigma^2_{pi} + n_i\sigma^2_{pr} + n_i n_r\sigma^2_p$ |
+| Item ($i$) | $\sigma^2_{pir,e} + n_r\sigma^2_{pi} + n_p\sigma^2_{ir} + n_p n_r\sigma^2_i$ |
+| Rater ($r$) | $\sigma^2_{pir,e} + n_i\sigma^2_{pr} + n_p\sigma^2_{ir} + n_p n_i\sigma^2_r$ |
+| $p \times i$ | $\sigma^2_{pir,e} + n_r\sigma^2_{pi}$ |
+| $p \times r$ | $\sigma^2_{pir,e} + n_i\sigma^2_{pr}$ |
+| $i \times r$ | $\sigma^2_{pir,e} + n_p\sigma^2_{ir}$ |
+| Residual ($p \times i \times r, e$) | $\sigma^2_{pir,e}$ |
 
 The solving procedure follows the same pattern, starting from the three-way interaction.
 
@@ -389,26 +381,29 @@ where $e_{ptr}$ absorbs the Person $\times$ Rater:Task interaction (each cell ha
 |--------|-----|-----|
 | Person ($p$) | $n_p - 1$ | $\sigma^2_e + n_r \sigma^2_{pt} + n_t n_r \sigma^2_p$ |
 | Task ($t$) | $n_t - 1$ | $\sigma^2_e + n_r \sigma^2_{pt} + n_p \sigma^2_{r:t} + n_p n_r \sigma^2_t$ |
-| Rater within Task ($r:t$) | $n_t (n_r - 1)$ | $\sigma^2_e + \sigma^2_{pt} + n_p \sigma^2_{r:t}$ |
+| Rater within Task ($r:t$) | $n_t (n_r - 1)$ | $\sigma^2_e + n_p \sigma^2_{r:t}$ |
 | Person $\times$ Task ($pt$) | $(n_p - 1)(n_t - 1)$ | $\sigma^2_e + n_r \sigma^2_{pt}$ |
 | Residual ($e \equiv p \times r:t$) | $n_t (n_p - 1)(n_r - 1)$ | $\sigma^2_e$ |
 
-Solving the EMS equations (Henderson's Method I) for the nested design, in the same bottom-up order:
+Note that $\sigma^2_{pt}$ does *not* appear in the Rater-within-Task EMS, because Rater is nested within Task: the Person $\times$ Task interaction varies *between* Tasks while Rater varies *within* Task, so the two sources live in orthogonal strata of the ANOVA decomposition. Solving the EMS equations (Henderson's Method I) for the nested design, in the same bottom-up order:
 
-$$\hat{\sigma}^2_e = MS_e, \qquad \hat{\sigma}^2_{pt} = \frac{MS_{pt} - MS_e}{n_r}, \qquad \hat{\sigma}^2_{r:t} = \frac{MS_{r:t} - MS_e - \hat{\sigma}^2_{pt}}{n_p}$$
+$$\hat{\sigma}^2_e = MS_e, \qquad \hat{\sigma}^2_{pt} = \frac{MS_{pt} - MS_e}{n_r}, \qquad \hat{\sigma}^2_{r:t} = \frac{MS_{r:t} - MS_e}{n_p}$$
 
 $$\hat{\sigma}^2_p = \frac{MS_p - n_r \hat{\sigma}^2_{pt} - MS_e}{n_t n_r}, \qquad \hat{\sigma}^2_t = \frac{MS_t - n_p \hat{\sigma}^2_{r:t} - n_r \hat{\sigma}^2_{pt} - MS_e}{n_p n_r}$$
 
+These are the EMS identities implemented in `fit_aov()`; they reproduce Brennan's (2001, ch. 2) published AOM variance components for the `brennan` data: $\hat{\sigma}^2_p = 0.473$, $\hat{\sigma}^2_t = 0.325$, $\hat{\sigma}^2_{r:t} = 0.648$, $\hat{\sigma}^2_{pt} = 0.560$, $\hat{\sigma}^2_e = 2.380$.
+
 ### EMS for Nested Designs
 
-When facets are nested (e.g., items nested within subtests), the EMS structure changes. For items ($i$) nested within subtests ($s$):
+When facets are nested (e.g., $n_i$ items nested within each of $n_s$ subtests, crossed with $n_p$ persons, with one observation per cell), the EMS structure simplifies because the nested $i:s$ effect lives within subtests:
 
 | Source | EMS |
 |--------|-----|
-| Subtest ($s$) | $\sigma^2_e + n_i\sigma^2_{pi:s} + n_p\sigma^2_{i:s} + n_p n_i\sigma^2_s$ |
-| Items within subtest ($i:s$) | $\sigma^2_e + n_p\sigma^2_{i:s}$ |
-| Person $\times$ subtest ($p \times s$) | $\sigma^2_e + n_i\sigma^2_{pi:s}$ |
-| Person $\times$ item:subtest ($pi:s$) | $\sigma^2_e + \sigma^2_{pi:s}$ |
+| Person ($p$) | $\sigma^2_{pi:s,e} + n_i\sigma^2_{ps} + n_s n_i\sigma^2_p$ |
+| Subtest ($s$) | $\sigma^2_{pi:s,e} + n_i\sigma^2_{ps} + n_p\sigma^2_{i:s} + n_p n_i\sigma^2_s$ |
+| Items within subtest ($i:s$) | $\sigma^2_{pi:s,e} + n_p\sigma^2_{i:s}$ |
+| Person $\times$ subtest ($p \times s$) | $\sigma^2_{pi:s,e} + n_i\sigma^2_{ps}$ |
+| Residual ($pi:s, e$) | $\sigma^2_{pi:s,e}$ |
 
 Note that nested effects do not appear in EMS for crossed effects, simplifying the equations.
 
@@ -428,21 +423,21 @@ The method of moments approach to variance component estimation has deep roots i
 
 ### Mathematical Foundation
 
-The ANOVA-based Estimation, also known as ANOVA-based estimation, derives variance components from Expected Mean Squares (EMS). For a balanced two-facet crossed design ($p \times i$), the ANOVA table yields:
+The ANOVA-based Estimation, also known as ANOVA-based estimation, derives variance components from Expected Mean Squares (EMS). For a balanced single-observation two-facet crossed design ($p \times i$), the ANOVA table yields:
 
 | Source | MS | EMS |
 |--------|----|----|
-| Person ($p$) | $MS_p$ | $\sigma^2_e + n_i\sigma^2_{pi} + n_i\sigma^2_p$ |
-| Item ($i$) | $MS_i$ | $\sigma^2_e + n_p\sigma^2_{pi} + n_p\sigma^2_i$ |
-| $p \times i$ | $MS_{pi}$ | $\sigma^2_e + \sigma^2_{pi}$ |
+| Person ($p$) | $MS_p$ | $\sigma^2_{pi,e} + n_i\sigma^2_p$ |
+| Item ($i$) | $MS_i$ | $\sigma^2_{pi,e} + n_p\sigma^2_i$ |
+| Residual ($pi, e$) | $MS_{pi,e}$ | $\sigma^2_{pi,e}$ |
 
 Solving the system of EMS equations:
 
-$$\hat{\sigma}^2_{pi} = \frac{MS_{pi} - MS_e}{n}$$
+$$\hat{\sigma}^2_{pi,e} = MS_{pi,e}$$
 
-$$\hat{\sigma}^2_p = \frac{MS_p - MS_{pi}}{n_i}$$
+$$\hat{\sigma}^2_p = \frac{MS_p - MS_{pi,e}}{n_i}$$
 
-$$\hat{\sigma}^2_i = \frac{MS_i - MS_{pi}}{n_p}$$
+$$\hat{\sigma}^2_i = \frac{MS_i - MS_{pi,e}}{n_p}$$
 
 For unbalanced designs, the EMS equations become more complex. The **facet** package detects crossing patterns in the data and computes appropriate effective sample sizes.
 
@@ -1358,8 +1353,8 @@ g_info <- gstudy(
 )
 
 # Compare posterior means
-g_weak$variance_components$estimate
-g_info$variance_components$estimate
+g_weak$variance_components$var
+g_info$variance_components$var
 ```
 
 **A worked sensitivity analysis.** The chunk below actually runs two Bayesian G-studies with different priors on the standard deviation parameters and shows how the posteriors respond.
@@ -1501,8 +1496,10 @@ A D-study uses G-study results to compute reliability coefficients for different
 
 ### Basic D-Study
 
+For nested facets (such as `Rater` nested within `Task` in `brennan`), sample sizes in `n` follow the standard Brennan (2001) convention of **levels per nesting unit** ($n'_r$): `n = list(Task = 3, Rater = 4)` specifies 3 tasks with 4 raters per task (12 raters total), so components involving `Rater` (`Rater` / `Rater:Task` and `Residual`) are divided by $n'_t \times n'_r = 12$. When `n` is omitted, nested facets default to their per-nesting-unit harmonic mean from the G-study.
+
 ```{r}
-# Conduct D-study with 3 tasks and 4 raters
+# Conduct D-study with 3 tasks and 4 raters per task (12 raters total)
 d <- dstudy(g, n = list(Task = 3, Rater = 4))
 
 print(d)
@@ -1581,7 +1578,7 @@ print(d_cut)
 
 The phi-cut coefficient is useful for decisions like "Does this person exceed the passing threshold?"
 
-**Why phi-cut depends on cut-score distance from the grand mean.** When the cut-score equals the grand mean, the term $(\mu - c)^2 = 0$ and $\phi_{cut}$ reduces to the ordinary phi coefficient. As the cut-score moves away from the grand mean, the $(\mu - c)^2$ term grows, which *increases* both numerator and denominator by the same amount, but the proportional effect on the denominator (error variance + squared distance) is larger when error variance is small. The practical consequence: the further your cut-score is from the mean, the more conservative phi-cut becomes, and the more difficult it is to argue that pass/fail decisions are dependable. This is why mastery testing at extreme cut-scores (e.g., "must score ≥ 95%") requires longer instruments than pass/fail at the mean.
+**Why phi-cut depends on cut-score distance from the grand mean.** When the cut-score equals the grand mean ($c = \mu$), the term $(\mu - c)^2 = 0$ and $\phi_{cut}$ reaches its **minimum**, reducing to the ordinary dependability coefficient $\Phi$. As the cut-score moves further away from the grand mean, $(\mu - c)^2$ grows and adds the same positive amount to both the numerator and denominator of a ratio $\le 1$, which pulls $\phi_{cut}$ **upward toward 1**. Intuitively, when the cut-score is far from the population mean, fewer examinees sit in the error-prone neighborhood of the threshold, so pass/fail classifications are more dependable on average; conversely, criterion-referenced decisions are hardest (least dependable) when the cut-score sits right at the grand mean.
 
 ### Comparing Cut-Scores
 
@@ -1985,10 +1982,12 @@ head(rajaratnam)
 
 # Multivariate G-study with long format
 g_mv_long <- gstudy(
-  brms::bf(Score ~ 0 + Subtest +
-         (0 + Subtest | r | Person) +
-         (0 + Subtest || ItemId)),
-  sigma ~ 0 + Subtest,
+  brms::bf(
+    Score ~ 0 + Subtest +
+      (0 + Subtest | r | Person) +
+      (0 + Subtest || ItemId),
+    sigma ~ 0 + Subtest
+  ),
   data = rajaratnam,
   estimator = "brms",
   iter = 2000, cores = 4, refresh = 1000
@@ -2065,7 +2064,7 @@ crossed_wide <- crossed_data %>%
 
 # Long format on a multivariate variable: each row is a (person, task) score
 # and the multivariate response is built from the columns of crossed_data.
-# (The brms brms::bf() syntax is more complex; see Multivariate G-Study section
+# (The brms::bf() syntax is more complex; see Multivariate G-Study section
 # for the full multivariate model.)
 
 # Wide-format G-study (default for multivariate)
@@ -2839,7 +2838,7 @@ For data with outliers, use robust likelihood:
 # Student-t likelihood for robustness
 g_robust <- gstudy(
   brms::bf(Score ~ (1 | Person) + (1 | Task),
-     family = student()),
+     family = brms::student()),
   data = brennan,
   estimator = "brms",
   iter = 2000, cores = 4, refresh = 1000
@@ -2921,7 +2920,7 @@ make_apa_variance_table <- function(gstudy_obj) {
   # Create formatted table
   data.frame(
     Source = vc$component,
-    Estimate = sprintf("%.3f", vc$estimate),
+    Estimate = sprintf("%.3f", vc$var),
     SD = sprintf("%.3f", vc$sd),
     `95% CI` = sprintf("[%.3f, %.3f]", vc$lower, vc$upper),
     Rhat = sprintf("%.3f", vc$Rhat),
@@ -3046,7 +3045,7 @@ g_reml <- gstudy(
 )
 
 # Compare estimates
-g_bayes$variance_components$estimate
+g_bayes$variance_components$var
 g_reml$variance_components$var
 ```
 
@@ -3082,8 +3081,8 @@ g_custom <- gstudy(
 )
 
 # Compare
-g_bayes$variance_components$estimate
-g_custom$variance_components$estimate
+g_bayes$variance_components$var
+g_custom$variance_components$var
 
 # c) Sensitivity analysis
 scales <- c(0.5, 1, 2, 5)
@@ -3095,7 +3094,7 @@ results <- lapply(scales, function(s) {
     estimator = "brms",
     prior = prior_s
   )
-  g_s$variance_components$estimate[1]  # Person variance
+  g_s$variance_components$var[1]  # Person variance
 })
 ```
 
@@ -3132,8 +3131,8 @@ d_ex3 <- dstudy(
 # c) Designs achieving G > 0.80
 library(dplyr)
 d_ex3$coefficients %>%
-  filter(g_lower > 0.80) %>%
-  arrange(g_lower)
+  filter(g_LL > 0.80) %>%
+  arrange(g_LL)
 
 # d) Visualization
 plot(d_ex3, type = "sweep")
@@ -3154,10 +3153,12 @@ data(rajaratnam)
 
 # a) Multivariate G-study
 g_mv_ex4 <- gstudy(
-  brms::bf(Score ~ 0 + Subtest +
-         (0 + Subtest | r | Person) +
-         (0 + Subtest || ItemId)),
-  sigma ~ 0 + Subtest,
+  brms::bf(
+    Score ~ 0 + Subtest +
+      (0 + Subtest | r | Person) +
+      (0 + Subtest || ItemId),
+    sigma ~ 0 + Subtest
+  ),
   data = rajaratnam,
   estimator = "brms",
   chains = 2,
@@ -3169,11 +3170,10 @@ g_mv_ex4 <- gstudy(
 # b) VAR with credible intervals
 d_mv_ex4 <- dstudy(
   g_mv_ex4,
-  n = list(Person = 5),
-  ci = c("var_rel", "var_abs")
+  n = list(ItemId = 5)
 )
 
-prmse(d_mv_ex4)
+prmse(d_mv_ex4, ci = "var")
 
 # c) Interpretation
 # VAR > 1 indicates subscale adds value
@@ -3277,7 +3277,7 @@ $$\tau_p = \sigma_\tau \cdot z_p, \quad z_p \sim N(0, 1)$$
 
 This avoids posterior geometries that cause slow sampling when $\sigma_\tau \approx 0$.
 
-**The "funnel of doom" — why non-centered parameterization matters.** When a variance component $\sigma_\tau$ is near zero, the centered parameterization $\tau_p = \sigma_\tau \cdot z_p$ creates a pathological posterior geometry known as *Neal's funnel*. As $\sigma_\tau \to 0$, the distribution of $\tau_p$ becomes extremely narrow: any particular draw of $z_p$ gets multiplied by a tiny $\sigma_\tau$, so $\tau_p$ is squeezed toward zero. The result is a curved, narrow region of high probability that opens up like a funnel as $\sigma_\tau$ grows. HMC's leapfrog integrator, which assumes roughly Euclidean geometry, struggles to navigate this funnel — proposals land in low-probability regions and get rejected, leading to slow mixing or divergent transitions. The non-centered parameterization decouples the geometry: instead of $\tau_p = \sigma_\tau \cdot z_p$ with $z_p \sim N(0, 1)$ and $\sigma_\tau$ with its own prior, you sample $\tau_p \sim N(0, 1)$ directly and let $\sigma_\tau$ act as a scale. The posterior becomes much closer to a Gaussian, and HMC samples it efficiently. brms automatically uses non-centered parameterization when the data suggest it is needed (small variance components, near-singular fits); you can force it manually by setting `brms::bf(y ~ ..., autoscale = FALSE)` or by specifying the model in a form that separates location and scale. The diagnostic to watch for: if you see divergent transitions in `brms` output (printed as "divergent transitions after warmup"), it usually indicates that the centered parameterization is the wrong choice and non-centered would help.
+**The "funnel of doom" — why non-centered parameterization matters.** When a variance component $\sigma_\tau$ is near zero, the **centered** parameterization $\tau_p \sim N(0, \sigma_\tau)$ creates a pathological posterior geometry known as *Neal's funnel*. As $\sigma_\tau \to 0$, the conditional distribution of $\tau_p$ becomes extremely narrow (the neck of the funnel), while at larger $\sigma_\tau$ it opens up widely. HMC's leapfrog integrator, which uses a single adapted step size across the parameter space, struggles to navigate both the wide mouth and narrow neck — proposals overshoot in the neck and produce divergent transitions. The **non-centered** parameterization decouples the geometry by sampling standard normal latent variables $z_p \sim N(0, 1)$ independently of $\sigma_\tau$ and defining $\tau_p = \sigma_\tau \cdot z_p$. The joint posterior of $(z_p, \sigma_\tau)$ is far closer to Gaussian, allowing HMC to sample efficiently even when $\sigma_\tau \approx 0$. `brms` uses non-centered parameterization by default for group-level (random) effects; if divergent transitions still appear in `brms` output (printed as "divergent transitions after warmup"), increase `control = list(adapt_delta = 0.95)` or use stronger regularizing priors on `class = "sd"`.
 
 ## Adaptive Tuning
 

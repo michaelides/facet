@@ -9,7 +9,8 @@ build_component_covariance_matrix(
   component,
   dimensions,
   correlations = NULL,
-  scale_factor = 1
+  scale_factor = 1,
+  cov_scale_factor = NULL
 )
 }
 \arguments{
@@ -24,6 +25,19 @@ build_component_covariance_matrix(
 \item \code{residual_cov}: Tibble of residual covariances
 \item \code{random_effect_cov}: Named list of random effect covariances per facet
 }}
+
+\item{scale_factor}{Divisor applied to both the variances and the
+covariances of this component.}
+
+\item{cov_scale_factor}{Optional named numeric vector, one entry per
+dimension, giving the D-study divisor already applied to that dimension's
+stored variance. Covariances arrive from the G-study unscaled, so an
+off-diagonal entry is divided by \code{sqrt(sf_i * sf_j)} — the covariance of
+two means scales as the geometric mean of their variance divisors, since
+each SD scales by \code{1 / sqrt(sf)}. When \code{NULL} the divisors are inferred
+from \code{var_unscaled / var}. Without this the diagonal was D-study scaled
+while the off-diagonal stayed at G-study magnitude, inflating composite
+error variance by the D-study divisor.}
 }
 \value{
 A symmetric variance-covariance matrix with dimensions as row/column names

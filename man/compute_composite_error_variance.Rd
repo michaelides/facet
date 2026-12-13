@@ -37,7 +37,9 @@ compute_composite_error_variance(
 
 \item{error_type}{Either "relative" or "absolute"}
 
-\item{scale_factor}{Factor by which to scale covariances}
+\item{n}{Optional named list or vector of D-study sample sizes}
+
+\item{object_spec}{Optional object-of-measurement specification}
 }
 \value{
 The composite error variance as a numeric scalar

@@ -24,12 +24,24 @@ dstudy(
 
 \item{n}{A named list specifying the number of levels for each facet
 in the D-study design (e.g., \code{list(items = 10, raters = 3)}).
+For nested facets (e.g., \code{Rater} nested within \code{Task}), \code{n} specifies the
+\strong{number of levels per nesting unit} (Brennan's \eqn{n'_r}), not the total
+number of unique labels across nesting units. For example, in \code{brennan}
+(\eqn{p \times t \times (r:t)}), \code{n = list(Task = 3, Rater = 4)} denotes 3
+tasks with 4 raters per task (12 raters total), so components involving
+\code{Rater} (\code{Rater} / \code{Rater:Task} and \code{Residual}) are divided by
+\eqn{n'_t \times n'_r = 12}. When \code{n} is omitted, nested facets default to
+their per-nesting-unit harmonic mean from the G-study
+(\code{harmonic_mean_per_group}, equal to the per-group count in balanced designs).
 Can also be a list of vectors to explore multiple sample sizes.
 For multivariate G-studies fit with \code{unbalanced = TRUE}, this may
 instead be a tibble with columns \code{dim}, \code{facet}, and \code{n},
 giving a different sample size per (dimension, facet). Supplying multiple
 rows for the same (dimension, facet) triggers a sweep, in which case the
-sweep is performed independently within each dimension.}
+sweep is performed independently within each dimension. These independent
+sweeps return dimension-specific coefficients without composite rows, because
+there is no shared design pairing across dimensions. Use a common list sweep
+or a single per-dimension design when composite coefficients are needed.}
 
 \item{universe}{Specification for components that contribute to the universe score.
 The object of measurement (first component from the G-study formula) is always
@@ -79,10 +91,17 @@ When estimation = "posterior" is requested with non-brms estimator,
 a warning is issued and the gstudy model is refit with estimator = "brms".
 }}
 
-\item{cut_score}{Optional numeric value specifying a cutoff score for criterion-referenced
-decisions. When provided, calculates phi-cut coefficient (phi_cut) in addition to standard
-phi coefficient. For multivariate models, can be a single value applied to all dimensions.
-Default is NULL (no phi-cut calculation).}
+\item{cut_score}{Optional numeric cutoff score(s) for criterion-referenced
+decisions (\eqn{\Phi(\lambda)}). For univariate models, supply a single
+numeric value. For multivariate models, supply either a single value applied
+to all dimensions or a named numeric vector with dimension names and an
+optional \code{"Composite"} entry (e.g., \code{c(A = 50, B = 60, Composite = 55)}).
+When no explicit \code{"Composite"} cut score is supplied and all weights are
+nonnegative, the composite cut score is derived on the composite's metric as
+\eqn{\lambda_C = \sum_v w_v \lambda_v} (with a message if a scalar
+\code{cut_score} is scaled by \eqn{\sum w_v \neq 1}). If any weight is negative
+(e.g., a difference score) and no explicit \code{"Composite"} cut score is given,
+composite \code{phi_cut} returns \code{NA} with a warning. Default is NULL.}
 
 \item{ci}{Character vector specifying which coefficients to compute credible intervals for.
 Options: "g", "phi", "phi-cut". Can specify multiple: \code{ci = c("g", "phi")}.
@@ -95,8 +114,12 @@ Works like the \code{quantile()} function. Only used when \code{ci} is specified
 
 \item{weights}{Numeric vector of weights for computing composite coefficients.
 Length must match the number of dimensions in the multivariate design.
-Default is NULL, which uses equal weights (1 for each dimension).
-Only applicable for multivariate G-studies (mgstudy objects).}
+Default is \code{NULL}, which uses equal mean-score weights \code{rep(1 / k, k)}
+(matching mGENOVA's effective mean-score composite convention so the
+composite shares the original item/subscale metric). User-supplied \code{weights}
+are \strong{not} force-normalized, preserving sum-score (\code{c(1, 1)}), scaled-score,
+and difference-score (\code{c(1, -1)}) composites. Only applicable for
+multivariate G-studies (\code{mgstudy} objects).}
 
 \item{...}{Additional arguments (currently unused).}
 }
@@ -185,8 +208,12 @@ reliabilities, as the composite "borrows strength" from correlations.
 
 The \code{weights} parameter controls the contribution of each dimension:
 \itemize{
-\item Default: \code{NULL} uses equal weights (1 for each dimension)
-\item Custom: Provide a numeric vector with length matching the number of dimensions
+\item Default: \code{NULL} uses equal mean-score weights \code{rep(1 / k, k)} so the
+composite stays on the same score metric as individual dimensions.
+\item Custom: Provide a numeric vector with length matching the number of
+dimensions; user-supplied weights are preserved without force-normalization
+to support sum scores (\code{c(1, 1)}), custom scalings, and difference scores
+(\code{c(1, -1)}).
 }
 
 For posterior estimation with brms estimator, composite coefficients are computed

@@ -317,7 +317,8 @@ test_that("dstudy computes coefficients per dimension", {
 
   d <- dstudy(g, n = list(rater = 3))
 
-  expect_equal(length(unique(d$coefficients$dim)), 2)
+  expect_equal(length(setdiff(unique(d$coefficients$dim), "Composite")), 2)
+  expect_true("Composite" %in% d$coefficients$dim)
   expect_true("g" %in% names(d$coefficients))
   expect_true("phi" %in% names(d$coefficients))
 })
@@ -352,8 +353,9 @@ test_that("dstudy handles multivariate sweep mode", {
   expect_true(d$is_sweep)
   expect_true(d$is_multivariate)
   expect_true("dim" %in% names(d$coefficients))
-  expect_equal(length(unique(d$coefficients$dim)), 2)
-  expect_equal(nrow(d$coefficients), 6) # 3 rater values * 2 dimensions
+  expect_equal(length(setdiff(unique(d$coefficients$dim), "Composite")), 2)
+  expect_true("Composite" %in% d$coefficients$dim)
+  expect_equal(nrow(d$coefficients), 9) # 3 rater values * (2 dimensions + Composite)
 })
 
 test_that("print.dstudy separates tables by dimension for sweep", {
@@ -449,7 +451,8 @@ test_that("posterior estimation produces separate results per dimension", {
   d_post <- dstudy(g, n = list(rater = 3), estimation = "posterior")
   
   expect_true("dim" %in% names(d_post$coefficients))
-  expect_equal(length(unique(d_post$coefficients$dim)), 2)
+  expect_equal(length(setdiff(unique(d_post$coefficients$dim), "Composite")), 2)
+  expect_true("Composite" %in% d_post$coefficients$dim)
   expect_true(is.list(d_post$posterior))
   expect_true(all(c("score1", "score2") %in% names(d_post$posterior)))
 })
@@ -467,8 +470,9 @@ test_that("posterior sweep produces separate results per dimension", {
   d_post <- dstudy(g, n = list(rater = c(2, 3, 4)), estimation = "posterior")
   
   expect_true("dim" %in% names(d_post$coefficients))
-  expect_equal(nrow(d_post$coefficients), 6) # 3 rater values * 2 dimensions
-  expect_equal(length(unique(d_post$coefficients$dim)), 2)
+  expect_equal(nrow(d_post$coefficients), 9) # 3 rater values * (2 dimensions + Composite)
+  expect_equal(length(setdiff(unique(d_post$coefficients$dim), "Composite")), 2)
+  expect_true("Composite" %in% d_post$coefficients$dim)
 })
 
 test_that("posterior results are consistent with simple estimation", {
@@ -509,10 +513,15 @@ test_that("no deprecated posterior_samples warning", {
   )
   
   # Should not produce deprecated method warning
-  expect_warning(
+  warns <- character()
+  withCallingHandlers(
     d <- dstudy(g, n = list(rater = 3), estimation = "posterior"),
-    regexp = "deprecated"
-  ) |> expect_null()
+    warning = function(w) {
+      warns <<- c(warns, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    }
+  )
+  expect_false(any(grepl("deprecated", warns, ignore.case = TRUE)))
 })
 
 test_that("extract_variance_draws returns correct structure for multivariate", {
@@ -629,15 +638,25 @@ test_that("plot.mgstudy returns ggplot for forest type with CIs", {
 })
 
 test_that("plot.mgstudy falls back to variance for forest without CIs", {
-  skip_if_not_installed("brms")
-  skip_on_cran()
   skip_if_not_installed("ggplot2")
 
-  result <- gstudy(
-    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
-    data = test_data_mv,
-    estimator = "brms"
+  set.seed(101)
+  df_no_ci <- data.frame(
+    score1 = rnorm(100),
+    score2 = rnorm(100),
+    person = factor(rep(1:20, 5)),
+    rater = factor(rep(1:5, each = 20))
   )
+
+  result <- suppressWarnings(gstudy(
+    mvbind(score1, score2) ~ (1 | person) + (1 | rater),
+    data = df_no_ci,
+    estimator = "aov"
+  ))
+  # Strip lower/upper CI columns to exercise the forest-plot fallback
+  result$variance_components <- result$variance_components[, setdiff(
+    names(result$variance_components), c("lower", "upper")
+  ), drop = FALSE]
 
   expect_warning(
     p <- plot(result, type = "forest"),
@@ -1001,7 +1020,7 @@ test_that("expand_n_per_dim detects is_sweep per (dim, facet), not per facet", {
 # 4-decimal-point display tests
 # =============================================================================
 
-test_that("mgstudy variance components are stored at 4 decimal places by default", {
+test_that("mgstudy stores variance components at full precision (P2-B)", {
   skip_if_not_installed("brms")
   skip_on_cran()
 
@@ -1015,8 +1034,13 @@ test_that("mgstudy variance components are stored at 4 decimal places by default
   vc <- g$variance_components
   expect_true("var" %in% names(vc))
 
-  # Stored at 4 dp (allowing for floating point error of 1e-6)
-  expect_true(all(abs(vc$var - round(vc$var, 4)) < 1e-6, na.rm = TRUE))
+  # Posterior variance means are not 4-dp quantities; storing them rounded
+  # fed rounded values to dstudy() and the composite code.
+  expect_true(any(abs(vc$var - round(vc$var, 4)) > 1e-6, na.rm = TRUE))
+
+  # Display still rounds to 4 dp
+  tidied <- tidy(g)
+  expect_true(all(abs(tidied$var - round(tidied$var, 4)) < 1e-6, na.rm = TRUE))
 })
 
 test_that("print.mgstudy default uses 4 decimal places", {
@@ -1065,7 +1089,7 @@ test_that("tidy.mgstudy returns a tibble with numeric columns at 4 decimal place
 
   expect_s3_class(result, "tbl_df")
   numeric_cols <- vapply(result, is.numeric, logical(1))
-  numeric_cols <- names(result)[numeric_cols]
+  numeric_cols <- setdiff(names(result)[numeric_cols], c("Bulk_ESS", "Tail_ESS"))
 
   for (col in numeric_cols) {
     expect_true(all(abs(result[[col]] - round(result[[col]], 4)) < 1e-6, na.rm = TRUE))
@@ -1107,3 +1131,98 @@ test_that("print.mgstudy digits argument overrides default", {
 })
 
 
+
+# =============================================================================
+# P1-F: brms spells random-effect correlation draws
+# `cor_<grp>__<respA>_Intercept__<respB>_Intercept`, but the covariance
+# extractor only looked for the parenthesised `cor_<grp>(A_Intercept,
+# B_Intercept)` form that VarCorr()/summary() print. Every (1 | p | facet)
+# model therefore left `random_effect_cov` NULL, so the model-based composite
+# dropped the universe-score covariance and the covariance display showed only
+# the residual block.
+# =============================================================================
+
+test_that("brms (1|p|facet) random-effect covariances reach the composite (P1-F)", {
+  skip_if_not_installed("brms")
+  skip_on_cran()
+
+  set.seed(1)
+  np <- 30
+  pe <- rnorm(np, 0, 2)
+  d <- data.frame(
+    person = factor(rep(seq_len(np), 4)),
+    rater = factor(rep(1:4, each = np))
+  )
+  d$score1 <- pe[as.integer(d$person)] + rnorm(np * 4, 0, 1)
+  d$score2 <- 0.7 * pe[as.integer(d$person)] + rnorm(np * 4, 0, 1)
+
+  g <- suppressWarnings(suppressMessages(gstudy(
+    mvbind(score1, score2) ~ (1 | pr | person) + (1 | rater),
+    data = d, estimator = "brms", chains = 2, iter = 800, refresh = 0, seed = 1
+  )))
+
+  cors <- g$correlations
+  expect_false(is.null(cors$random_effect_cov))
+  expect_false(is.null(cors$random_effect_cov$person))
+  expect_false(is.null(cors$random_effect_cov_matrix$person))
+
+  vc <- g$variance_components
+  gv <- function(dm, comp) vc$var[vc$dim == dm & vc$component == comp][1]
+
+  # Posterior mean covariance, cross-checked against r * sd1 * sd2. These are
+  # not identical (mean of a product vs product of means) but must agree
+  # closely for a well-identified component.
+  cov_person <- cors$random_effect_cov$person$estimate[1]
+  expect_equal(
+    cov_person,
+    cors$random_effect_cor$person$estimate[1] *
+      sqrt(gv("score1", "person") * gv("score2", "person")),
+    tolerance = 0.05
+  )
+
+  m <- cors$random_effect_cov_matrix$person
+  expect_true(isSymmetric(m))
+  expect_equal(unname(diag(m)),
+               c(gv("score1", "person"), gv("score2", "person")),
+               tolerance = 0.05)
+
+  # Residual covariances were already extracted and must be unaffected
+  expect_false(is.null(cors$residual_cov))
+
+  # The model-based composite now sees the universe-score covariance
+  dstudy_obj <- suppressWarnings(dstudy(g, n = list(rater = 4),
+                                        weights = c(score1 = 1, score2 = 1)))
+  d_vc <- dstudy_obj$variance_components
+  args <- list(vc = d_vc, n = list(rater = 4),
+               weights = c(score1 = 0.5, score2 = 0.5),
+               object = "person", universe = "person",
+               residual_is = dstudy_obj$residual_is)
+
+  cors_without <- cors
+  cors_without$random_effect_cov <- NULL
+  cors_without$random_effect_cov_matrix <- NULL
+
+  with_cov <- do.call(facet:::calculate_composite_coefficients,
+                      c(args, list(correlations = cors)))$summary
+  without_cov <- do.call(facet:::calculate_composite_coefficients,
+                         c(args, list(correlations = cors_without)))$summary
+
+  expect_gt(with_cov$g, without_cov$g + 0.02)
+
+  # ... and matches a composite built directly from the components
+  w <- c(0.5, 0.5)
+  n_rater <- 4
+  S_p <- matrix(c(gv("score1", "person"), cov_person,
+                  cov_person, gv("score2", "person")), 2)
+  r_res <- cors$residual_cor$estimate[1]
+  cov_res <- r_res * sqrt(gv("score1", "Residual") * gv("score2", "Residual"))
+  S_r <- matrix(c(gv("score1", "Residual"), cov_res,
+                  cov_res, gv("score2", "Residual")), 2) / n_rater
+  tau <- as.numeric(t(w) %*% S_p %*% w)
+  rel <- as.numeric(t(w) %*% S_r %*% w)
+  expect_equal(with_cov$g, tau / (tau + rel), tolerance = 1e-3)
+
+  # The covariance display gains the random-effect block
+  out <- capture.output(suppressWarnings(print(g, type = "covariance")))
+  expect_true(any(grepl("Random Effect Covariances \\(person\\)", out)))
+})

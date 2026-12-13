@@ -13,33 +13,16 @@ compute_aov_correlations_unbalanced(
   aov_formulas = list(),
   random_effect_cors = list(),
   compute_rescor = FALSE,
-  compute_re_cors = FALSE
+  compute_re_cors = FALSE,
+  random_facet_specs = NULL,
+  name_mapping = NULL,
+  rhs_formula = NULL,
+  combined_vc = NULL,
+  conf_level = 0.95
 )
 }
-\arguments{
-\item{data}{Original data frame}
-
-\item{responses}{Character vector of response variable names}
-
-\item{random_facets}{Character vector of random effect facet names}
-
-\item{aov_models}{List of fitted aov models (one per response variable)}
-
-\item{data_per_dim}{List of data frames used for each dimension}
-
-\item{aov_formulas}{List of aov formula strings per response (with Error terms)}
-
-\item{random_effect_cors}{List of random effect correlation specifications}
-
-\item{compute_rescor}{Whether to compute residual correlations}
-
-\item{compute_re_cors}{Whether to compute random effect correlations}
-}
-\value{
-List with residual and random effect correlations
-}
 \description{
-Computes residual and random effect correlations using pairwise complete cases
-for unbalanced multivariate designs.
+Computes exact MoM residual and random effect covariances and correlations
+via polarization Mean Cross-Products on pairwise complete cases.
 }
 \keyword{internal}

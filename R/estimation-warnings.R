@@ -75,29 +75,31 @@ detect_aov_issues <- function(model) {
 
 #' Detect brms Estimation Issues
 #'
-#' Checks for low ESS, high R-hat, and treedepth issues in brms models.
-#' ESS threshold is 100 per chain.
+#' Checks for low ESS, high R-hat, divergent transitions, treedepth saturation,
+#' and low E-BFMI in brms models. ESS threshold is 100 per chain.
 #'
 #' @param model A brmsfit object from brms::brm().
 #' @param vc Optional variance components tibble (to avoid re-extraction).
-#' @return A list with components:
-#'   \item{high_rhat}{Logical indicating if R-hat > 1.05 was detected}
-#'   \item{high_rhat_components}{Character vector of components with high R-hat}
-#'   \item{low_bulk_ess}{Logical indicating if low Bulk ESS was detected}
-#'   \item{low_bulk_ess_components}{Character vector of components with low Bulk ESS}
-#'   \item{low_tail_ess}{Logical indicating if low Tail ESS was detected}
-#'   \item{low_tail_ess_components}{Character vector of components with low Tail ESS}
-#'   \item{treedepth_exceeded}{Logical indicating if max treedepth was exceeded}
-#'   \item{treedepth_count}{Number of iterations that hit max treedepth}
+#' @return A list of detected diagnostic issues.
 #'
 #' @keywords internal
 detect_brms_issues <- function(model, vc = NULL) {
   issues <- list()
 
-  # Get number of chains
-  n_chains <- 4 # default
-  if (!is.null(model$fit) && !is.null(model$fit@sim)) {
-    n_chains <- model$fit@sim$chains
+  # Get number of chains (works for both rstan and cmdstanr backends)
+  n_chains <- tryCatch(
+    {
+      nc <- brms::nchains(model)
+      if (is.numeric(nc) && length(nc) == 1 && is.finite(nc) && nc >= 1) as.integer(nc) else NA_integer_
+    },
+    error = function(e) NA_integer_
+  )
+  if (is.na(n_chains)) {
+    if (!is.null(model$fit) && methods::is(model$fit, "stanfit") && !is.null(model$fit@sim)) {
+      n_chains <- model$fit@sim$chains
+    } else {
+      n_chains <- 4L
+    }
   }
   ess_threshold <- 100 * n_chains
 
@@ -111,7 +113,7 @@ detect_brms_issues <- function(model, vc = NULL) {
     high_rhat_idx <- !is.na(vc$Rhat) & vc$Rhat > 1.05
     if (any(high_rhat_idx)) {
       issues$high_rhat <- TRUE
-      issues$high_rhat_components <- vc$component[high_rhat_idx]
+      issues$high_rhat_components <- unique(vc$component[high_rhat_idx])
     }
   }
 
@@ -120,7 +122,7 @@ detect_brms_issues <- function(model, vc = NULL) {
     low_bulk_ess_idx <- !is.na(vc$Bulk_ESS) & vc$Bulk_ESS < ess_threshold
     if (any(low_bulk_ess_idx)) {
       issues$low_bulk_ess <- TRUE
-      issues$low_bulk_ess_components <- vc$component[low_bulk_ess_idx]
+      issues$low_bulk_ess_components <- unique(vc$component[low_bulk_ess_idx])
     }
   }
 
@@ -129,25 +131,68 @@ detect_brms_issues <- function(model, vc = NULL) {
     low_tail_ess_idx <- !is.na(vc$Tail_ESS) & vc$Tail_ESS < ess_threshold
     if (any(low_tail_ess_idx)) {
       issues$low_tail_ess <- TRUE
-      issues$low_tail_ess_components <- vc$component[low_tail_ess_idx]
+      issues$low_tail_ess_components <- unique(vc$component[low_tail_ess_idx])
     }
   }
 
-  # Check treedepth exceeded using check_hmc_diagnostics
-  tryCatch(
-    {
-      diag <- check_hmc_diagnostics(model)
-      if (!is.null(diag) && !is.null(diag$max_treedepth)) {
-        treedepth_count <- sum(diag$max_treedepth)
-        if (treedepth_count > 0) {
-          issues$treedepth_exceeded <- TRUE
-          issues$treedepth_count <- treedepth_count
-        }
+  # Check live HMC diagnostics via brms::nuts_params() (divergences, treedepth, E-BFMI)
+  np <- tryCatch(brms::nuts_params(model), error = function(e) NULL)
+  if (is.data.frame(np) && all(c("Parameter", "Value") %in% names(np))) {
+    # 1. Divergent transitions
+    div_rows <- np[np$Parameter == "divergent__", , drop = FALSE]
+    if (nrow(div_rows) > 0) {
+      div_count <- sum(div_rows$Value > 0, na.rm = TRUE)
+      if (is.finite(div_count) && div_count > 0) {
+        issues$divergent_transitions <- TRUE
+        issues$divergent_count <- as.integer(div_count)
       }
-    },
-    error = function(e) {
-      # Silently ignore errors in diagnostic checking
-    })
+    }
+
+    # 2. Maximum treedepth saturation
+    td_rows <- np[np$Parameter == "treedepth__", , drop = FALSE]
+    if (nrow(td_rows) > 0) {
+      max_td <- tryCatch(
+        {
+          mt <- NULL
+          if (!is.null(model$fit) && methods::is(model$fit, "stanfit") &&
+              length(model$fit@stan_args) > 0 &&
+              !is.null(model$fit@stan_args[[1]]$control$max_treedepth)) {
+            mt <- model$fit@stan_args[[1]]$control$max_treedepth
+          } else if (!is.null(model$algorithm) && !is.null(attr(np, "max_treedepth"))) {
+            mt <- attr(np, "max_treedepth")
+          }
+          if (is.numeric(mt) && length(mt) == 1 && is.finite(mt)) as.integer(mt) else 10L
+        },
+        error = function(e) 10L
+      )
+      td_count <- sum(td_rows$Value >= max_td, na.rm = TRUE)
+      if (is.finite(td_count) && td_count > 0) {
+        issues$treedepth_exceeded <- TRUE
+        issues$treedepth_count <- as.integer(td_count)
+        issues$max_treedepth <- max_td
+      }
+    }
+
+    # 3. Low E-BFMI (< 0.2 per Stan HMC diagnostic guideline)
+    energy_rows <- np[np$Parameter == "energy__", , drop = FALSE]
+    if (nrow(energy_rows) > 0 && "Chain" %in% names(energy_rows)) {
+      chains <- unique(energy_rows$Chain)
+      ebfmi_vals <- vapply(chains, function(ch) {
+        e_vals <- energy_rows$Value[energy_rows$Chain == ch]
+        e_vals <- e_vals[is.finite(e_vals)]
+        if (length(e_vals) < 3) return(NA_real_)
+        denom <- sum((e_vals - mean(e_vals))^2)
+        if (!is.finite(denom) || denom <= 0) return(NA_real_)
+        sum(diff(e_vals)^2) / denom
+      }, numeric(1))
+      low_idx <- which(is.finite(ebfmi_vals) & ebfmi_vals < 0.2)
+      if (length(low_idx) > 0) {
+        issues$low_ebfmi <- TRUE
+        issues$low_ebfmi_chains <- chains[low_idx]
+        issues$min_ebfmi <- min(ebfmi_vals[low_idx])
+      }
+    }
+  }
 
   issues
 }
@@ -201,11 +246,33 @@ check_estimation_issues <- function(gstudy_obj) {
 
   } else if (estimator == "brms") {
     # Get threshold for ESS warnings
-    n_chains <- 4
-    if (!is.null(gstudy_obj$model$fit) && !is.null(gstudy_obj$model$fit@sim)) {
-      n_chains <- gstudy_obj$model$fit@sim$chains
+    n_chains <- tryCatch(
+      {
+        nc <- brms::nchains(gstudy_obj$model)
+        if (is.numeric(nc) && length(nc) == 1 && is.finite(nc) && nc >= 1) as.integer(nc) else NA_integer_
+      },
+      error = function(e) NA_integer_
+    )
+    if (is.na(n_chains)) {
+      if (!is.null(gstudy_obj$model$fit) && methods::is(gstudy_obj$model$fit, "stanfit") &&
+          !is.null(gstudy_obj$model$fit@sim)) {
+        n_chains <- gstudy_obj$model$fit@sim$chains
+      } else {
+        n_chains <- 4L
+      }
     }
     ess_threshold <- 100 * n_chains
+
+    # Check divergent transitions
+    if (!is.null(issues$divergent_transitions) && isTRUE(issues$divergent_transitions)) {
+      warning(
+        issues$divergent_count, " divergent transition(s) detected during sampling. ",
+        "Consider increasing adapt_delta (e.g., control = list(adapt_delta = 0.95)) ",
+        "or reparameterizing the model. ",
+        "The g and phi coefficients may be biased.",
+        call. = FALSE
+      )
+    }
 
     # Check high R-hat
     if (!is.null(issues$high_rhat) && isTRUE(issues$high_rhat)) {
@@ -244,7 +311,19 @@ check_estimation_issues <- function(gstudy_obj) {
     if (!is.null(issues$treedepth_exceeded) && isTRUE(issues$treedepth_exceeded)) {
       warning(
         "Maximum treedepth exceeded during sampling for ", issues$treedepth_count,
-        " iterations. Consider increasing adapt_delta or reparameterizing. ",
+        " iterations. Consider increasing max_treedepth (e.g., control = list(max_treedepth = 15)) ",
+        "or reparameterizing. ",
+        "The g and phi coefficients may be unreliable.",
+        call. = FALSE
+      )
+    }
+
+    # Check low E-BFMI
+    if (!is.null(issues$low_ebfmi) && isTRUE(issues$low_ebfmi)) {
+      warning(
+        "Low E-BFMI (< 0.2; min = ", round(issues$min_ebfmi, 3), ") detected in chain(s): ",
+        paste(issues$low_ebfmi_chains, collapse = ", "), ". ",
+        "Consider reparameterizing the model or using more informative priors. ",
         "The g and phi coefficients may be unreliable.",
         call. = FALSE
       )

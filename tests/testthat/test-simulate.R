@@ -331,3 +331,104 @@ test_that("prefix is applied exactly once (BUG-4 regression)", {
   expect_setequal(levels(na_pref$person), as.character(seq_len(3)))
   expect_false(any(grepl("NA", levels(na_pref$person))))
 })
+
+test_that("nested designs are balanced (P1-C regression)", {
+  # Previously the nested column was built with a positional rep() that ignored
+  # the nesting column's cycle, giving person x rater counts of 4/2/0 -- person 1
+  # never met rater 3. Every (person, rater) unit must appear equally often.
+  design <- facet:::generate_design_structure(
+    list(person = 4, rater = 3, item = 2),
+    nested = list(rater = "person")
+  )
+
+  expect_equal(nrow(design), 24)
+
+  counts <- table(design$person, design$rater)
+  expect_true(all(counts == 2))
+  expect_false(any(counts == 0))
+
+  # Each person must meet every within-unit rater index, and each (person, rater)
+  # unit must be crossed with every item.
+  expect_equal(ncol(counts), 3)
+  expect_true(all(table(design$person, design$item) == 3))
+
+  # The label-reuse convention must survive: nested levels stay numbered 1..n
+  # within each nesting unit rather than being made globally unique.
+  expect_setequal(unique(design$rater), as.character(seq_len(3)))
+
+  # A crossed design with the same facets is unaffected.
+  crossed <- facet:::generate_design_structure(list(person = 4, rater = 3, item = 2))
+  expect_true(all(table(crossed$person, crossed$rater) == 2))
+})
+
+test_that("nested facets draw one effect per nesting unit (P1-B regression)", {
+  skip_if_not_installed("lme4")
+
+  # Effects were previously drawn per LABEL and indexed by label. Because nested
+  # labels repeat inside every nesting unit, one draw was shared across all units,
+  # making the data crossed rather than nested: a crossed model recovered the
+  # rater variance (~1.24) and the nested model recovered ~0. Correct behaviour is
+  # the exact inverse.
+  data <- simulate_gtheory_data(
+    facets = list(person = 30, rater = 4, item = 3),
+    vc = list(person = 1, rater = 1),
+    nested = list(rater = "person"),
+    sd_residual = 0.5,
+    seed = 42
+  )
+
+  crossed_vc <- as.data.frame(lme4::VarCorr(
+    lme4::lmer(y ~ (1 | person) + (1 | rater), data = data)
+  ))
+  nested_vc <- as.data.frame(lme4::VarCorr(
+    lme4::lmer(y ~ (1 | person) + (1 | person:rater), data = data)
+  ))
+
+  crossed_rater <- crossed_vc$vcov[crossed_vc$grp == "rater"]
+  nested_rater <- nested_vc$vcov[nested_vc$grp == "person:rater"]
+
+  # Treating a nested facet as crossed must recover essentially no variance.
+  expect_lt(crossed_rater, 0.2)
+  # The nested component must recover the specified sigma^2(r:p) = 1.
+  expect_gt(nested_rater, 0.6)
+  expect_lt(nested_rater, 1.4)
+
+  # One independent effect per (person, rater) pair, not one per rater label.
+  idx <- facet:::facet_effect_index(data, "rater", list(rater = "person"))
+  expect_equal(idx$n, 30 * 4)
+})
+
+test_that("facet_effect_index distinguishes crossed from nested facets", {
+  design <- facet:::generate_design_structure(
+    list(person = 4, rater = 3, item = 2),
+    nested = list(rater = "person")
+  )
+
+  # Crossed facet: one effect per level.
+  crossed_idx <- facet:::facet_effect_index(design, "item", list(rater = "person"))
+  expect_equal(crossed_idx$n, 2)
+
+  # Nested facet: one effect per (nesting unit, level) pair.
+  nested_idx <- facet:::facet_effect_index(design, "rater", list(rater = "person"))
+  expect_equal(nested_idx$n, 12)
+  expect_length(nested_idx$index, nrow(design))
+
+  # With no nesting spec the same facet falls back to one effect per label.
+  expect_equal(facet:::facet_effect_index(design, "rater", NULL)$n, 3)
+})
+
+test_that("nested multivariate designs are balanced in both formats", {
+  for (fmt in c("wide", "long")) {
+    data <- simulate_gtheory_data(
+      facets = list(person = 4, rater = 3, item = 2),
+      vc = list(person = 1, rater = 0.5),
+      nested = list(rater = "person"),
+      multivariate = TRUE, n_dims = 2, format = fmt,
+      seed = 7
+    )
+    counts <- table(data$person, data$rater)
+    expect_true(all(counts == counts[1]), info = fmt)
+    expect_false(any(counts == 0), info = fmt)
+    expect_setequal(as.character(unique(data$rater)), as.character(seq_len(3)))
+  }
+})

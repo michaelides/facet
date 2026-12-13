@@ -4,12 +4,22 @@
 \alias{fit_aov_multivariate_unbalanced}
 \title{Fit Unbalanced Multivariate Model Using ANOVA-based Estimation (Henderson's Method III)}
 \usage{
-fit_aov_multivariate_unbalanced(formula, data, nested = NULL, ...)
+fit_aov_multivariate_unbalanced(
+  formula,
+  data,
+  nested = NULL,
+  conf_level = 0.95,
+  ...
+)
 }
 \arguments{
 \item{formula}{A formula for the model}
 
 \item{data}{A data frame containing the variables}
+
+\item{nested}{Optional named list overriding auto-detected nesting}
+
+\item{conf_level}{Confidence level for correlation intervals (default 0.95)}
 
 \item{...}{Additional arguments}
 }

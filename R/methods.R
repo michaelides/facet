@@ -100,10 +100,16 @@ print_correlations <- function(correlations, digits = 4, format = c("long", "mat
   format <- match.arg(format)
   type <- match.arg(type)
 
-  if (type == "covariance" && !is.null(model)) {
-    if (inherits(model, "brmsfit")) {
+  if (type == "covariance" && (!is.null(correlations) || !is.null(model))) {
+    has_stored_cov <- !is.null(correlations) && (
+      (!is.null(correlations$residual_cov) && nrow(correlations$residual_cov) > 0) ||
+        (!is.null(correlations$random_effect_cov) && length(correlations$random_effect_cov) > 0)
+    )
+    if (has_stored_cov) {
+      covariances <- correlations
+    } else if (!is.null(model) && inherits(model, "brmsfit")) {
       covariances <- extract_covariances_brms(model)
-    } else if (inherits(model, "aovfit")) {
+    } else if (!is.null(model) && inherits(model, "aovfit")) {
       covariances <- extract_covariances_aov(model)
     } else {
       warning("Covariance extraction not supported for this model type.", call. = FALSE)
@@ -300,10 +306,20 @@ print.mgstudy <- function(x, digits = 4, scale = c("variance", "sd"),
     cat("Variance Components (by facet):\n")
     unique_components <- unique(x$variance_components$component)
 
-    if (type == "covariance" && !is.null(x$model)) {
-      if (inherits(x$model, "brmsfit")) {
+    if (type == "covariance") {
+      has_stored_cov <- !is.null(x$correlations) && (
+        (!is.null(x$correlations$residual_cov) && nrow(x$correlations$residual_cov) > 0) ||
+          (!is.null(x$correlations$random_effect_cov) && length(x$correlations$random_effect_cov) > 0)
+      )
+      if (has_stored_cov) {
+        covariances <- x$correlations
+      } else if (!is.null(x$model) && isTRUE(x$long_format_multivariate) && inherits(x$model, "brmsfit")) {
+        covariances <- extract_covariances_brms_long_format(
+          x$model, x$dimension_var, x$data, x$variance_components
+        )
+      } else if (!is.null(x$model) && inherits(x$model, "brmsfit")) {
         covariances <- extract_covariances_brms(x$model)
-      } else if (inherits(x$model, "aovfit")) {
+      } else if (!is.null(x$model) && inherits(x$model, "aovfit")) {
         covariances <- extract_covariances_aov(x$model)
       } else {
         covariances <- NULL
@@ -391,14 +407,22 @@ print.dstudy <- function(x, digits = 4, scale = c("variance", "sd"), sem = FALSE
 
   error_components <- identify_error_components(
     x$variance_components, x$universe, x$error,
-    x$residual_composition
+    x$residual_composition, aggregation = x$aggregation
   )
   cat("Error components for relative error (sigma2_delta):",
     paste(error_components$relative, collapse = ", "), "\n")
   cat("Error components for absolute error (sigma2_delta_abs):",
     paste(error_components$absolute, collapse = ", "), "\n\n")
 
+  nested_info <- extract_nested_info(x$gstudy)
+
   if (x$is_sweep) {
+    if (!is.null(nested_info) && length(nested_info) > 0) {
+      nest_desc <- vapply(nested_info, function(rel) {
+        paste0(rel$nested_facet, " per ", rel$nesting_facet)
+      }, character(1))
+      cat("Nested sample sizes (per nesting unit):", paste(unique(nest_desc), collapse = ", "), "\n\n")
+    }
     has_dim <- "dim" %in% names(x$coefficients)
     has_estimate <- "estimate" %in% names(x$coefficients)
 
@@ -450,9 +474,7 @@ print.dstudy <- function(x, digits = 4, scale = c("variance", "sd"), sem = FALSE
       cat("\n")
     } else {
       cat("Sample Sizes:\n")
-      for (name in names(x$n)) {
-        cat(sprintf(" %s: %.0f\n", name, x$n[[name]]))
-      }
+      print_dstudy_sample_sizes(x$n, nested_info)
       cat("\n")
     }
 
@@ -476,38 +498,69 @@ print.dstudy <- function(x, digits = 4, scale = c("variance", "sd"), sem = FALSE
   }
 }
 
-identify_error_components <- function(vc, universe_spec, error_spec, residual_composition = NULL) {
-  universe_parsed <- parse_specification(universe_spec)
-
-  if (!is.null(error_spec)) {
-    error_parsed <- parse_specification(error_spec)
-    relative_components <- error_parsed
-    absolute_components <- error_parsed
-  } else {
-    relative_components <- unique(vc$component[
-      sapply(vc$component, function(comp) {
-        is_rel_error_component(comp, universe_parsed)
-      })
-    ])
-
-    absolute_components <- unique(vc$component[!(vc$component %in% universe_parsed)])
+print_dstudy_sample_sizes <- function(n, nested_info = NULL) {
+  # Map each nested facet to its immediate nesting parent (smallest per-group count)
+  parent_of <- list()
+  if (!is.null(nested_info) && length(nested_info) > 0) {
+    for (rel in nested_info) {
+      nf <- rel$nested_facet
+      pf <- rel$nesting_facet
+      hm <- rel$harmonic_mean_per_group
+      if (is.null(nf) || is.null(pf)) next
+      if (is.null(parent_of[[nf]]) || (!is.null(hm) && is.finite(hm) && hm < parent_of[[nf]]$hm)) {
+        parent_of[[nf]] <- list(parent = pf, hm = if (!is.null(hm)) hm else Inf)
+      }
+    }
   }
 
+  fmt_n <- function(val) {
+    if (is.numeric(val) && is.finite(val) && abs(val - round(val)) < 1e-9) {
+      sprintf("%.0f", val)
+    } else {
+      format(val, digits = 4)
+    }
+  }
+
+  for (name in names(n)) {
+    val <- n[[name]]
+    if (!is.null(parent_of[[name]])) {
+      parent <- parent_of[[name]]$parent
+      if (parent %in% names(n) && is.numeric(val) && is.numeric(n[[parent]])) {
+        total_val <- val * n[[parent]]
+        cat(sprintf(" %s: %s (per %s; %s total)\n", name, fmt_n(val), parent, fmt_n(total_val)))
+      } else {
+        cat(sprintf(" %s: %s (per %s)\n", name, fmt_n(val), parent))
+      }
+    } else {
+      cat(sprintf(" %s: %s\n", name, fmt_n(val)))
+    }
+  }
+}
+
+identify_error_components <- function(vc, universe_spec, error_spec,
+                                      residual_composition = NULL,
+                                      aggregation = NULL) {
+  components <- if ("dim" %in% names(vc)) {
+    unique(vc$component[vc$dim != "Composite"])
+  } else {
+    unique(vc$component)
+  }
+
+  universe_parsed <- parse_specification(universe_spec)
+  error_parsed <- if (!is.null(error_spec)) parse_specification(error_spec) else NULL
+  agg_parsed <- if (!is.null(aggregation)) parse_specification(aggregation) else NULL
+
+  cls <- classify_error_components(components, universe_parsed, error_parsed, agg_parsed)
+  relative_components <- components[cls$is_relative_error]
+  absolute_components <- components[cls$is_absolute_error]
+
   if (!is.null(residual_composition) && residual_composition != "") {
-    relative_components <- sapply(relative_components, function(comp) {
-      if (comp == "Residual") {
-        paste0(residual_composition, " (Residual)")
-      } else {
-        comp
-      }
-    })
-    absolute_components <- sapply(absolute_components, function(comp) {
-      if (comp == "Residual") {
-        paste0(residual_composition, " (Residual)")
-      } else {
-        comp
-      }
-    })
+    relative_components <- vapply(relative_components, function(comp) {
+      if (comp == "Residual") paste0(residual_composition, " (Residual)") else comp
+    }, character(1), USE.NAMES = FALSE)
+    absolute_components <- vapply(absolute_components, function(comp) {
+      if (comp == "Residual") paste0(residual_composition, " (Residual)") else comp
+    }, character(1), USE.NAMES = FALSE)
   }
 
   list(
@@ -717,10 +770,20 @@ summary.mgstudy <- function(object, scale = c("variance", "sd"), digits = 4,
     cat("Variance Components (by facet):\n")
     unique_components <- unique(object$variance_components$component)
 
-    if (type == "covariance" && !is.null(object$model)) {
-      if (inherits(object$model, "brmsfit")) {
+    if (type == "covariance") {
+      has_stored_cov <- !is.null(object$correlations) && (
+        (!is.null(object$correlations$residual_cov) && nrow(object$correlations$residual_cov) > 0) ||
+          (!is.null(object$correlations$random_effect_cov) && length(object$correlations$random_effect_cov) > 0)
+      )
+      if (has_stored_cov) {
+        covariances <- object$correlations
+      } else if (!is.null(object$model) && isTRUE(object$long_format_multivariate) && inherits(object$model, "brmsfit")) {
+        covariances <- extract_covariances_brms_long_format(
+          object$model, object$dimension_var, object$data, object$variance_components
+        )
+      } else if (!is.null(object$model) && inherits(object$model, "brmsfit")) {
         covariances <- extract_covariances_brms(object$model)
-      } else if (inherits(object$model, "aovfit")) {
+      } else if (!is.null(object$model) && inherits(object$model, "aovfit")) {
         covariances <- extract_covariances_aov(object$model)
       } else {
         covariances <- NULL
@@ -798,9 +861,17 @@ summary.dstudy <- function(object, scale = c("variance", "sd"), digits = 4, sem 
   cat("=== D-Study Summary ===\n\n")
 
   cat("Object of measurement:", object$object, "\n")
-  cat("Based on G Study:", deparse(object$gstudy$formula), "\n\n")
+  cat("Based on G Study:", paste(deparse(object$gstudy$formula), collapse = " "), "\n\n")
+
+  nested_info <- extract_nested_info(object$gstudy)
 
   if (object$is_sweep) {
+    if (!is.null(nested_info) && length(nested_info) > 0) {
+      nest_desc <- vapply(nested_info, function(rel) {
+        paste0(rel$nested_facet, " per ", rel$nesting_facet)
+      }, character(1))
+      cat("Nested sample sizes (per nesting unit):", paste(unique(nest_desc), collapse = ", "), "\n\n")
+    }
     has_dim <- "dim" %in% names(object$coefficients)
     if (has_dim) {
       dims <- unique(object$coefficients$dim)
@@ -808,17 +879,17 @@ summary.dstudy <- function(object, scale = c("variance", "sd"), digits = 4, sem 
       for (d in dims) {
         cat(sprintf("Dimension: %s\n", d))
         cat(paste(rep("-", 40), collapse = ""), "\n")
-        coefs <- object$coefficients[object$coefficients$dim == d, ]
+        coefs <- object$coefficients[object$coefficients$dim == d, , drop = FALSE]
         coefs <- coefs[, names(coefs) != "dim", drop = FALSE]
         if (!sem && all(c("sem_rel", "sem_abs") %in% names(coefs))) {
-          coefs <- coefs[, !names(coefs) %in% c("sem_rel", "sem_abs")]
+          coefs <- coefs[, !names(coefs) %in% c("sem_rel", "sem_abs"), drop = FALSE]
         }
-        print(coefs, row.names = FALSE, ...)
+        print_vc_summary(round_vc_columns(coefs, digits), digits = digits, row.names = FALSE, ...)
 
-        if ("g" %in% names(coefs)) {
-          best_g <- coefs[which.max(coefs$g), ]
+        if ("g" %in% names(coefs) && nrow(coefs) > 0) {
+          best_g <- coefs[which.max(coefs$g), , drop = FALSE]
           cat("\nHighest G coefficient for", d, ":\n")
-          print(best_g, row.names = FALSE)
+          print_vc_summary(round_vc_columns(best_g, digits), digits = digits, row.names = FALSE)
         }
         cat("\n")
       }
@@ -826,23 +897,32 @@ summary.dstudy <- function(object, scale = c("variance", "sd"), digits = 4, sem 
       cat("Sample Size Sweep Results:\n")
       coefs <- object$coefficients
       if (!sem && all(c("sem_rel", "sem_abs") %in% names(coefs))) {
-        coefs <- coefs[, !names(coefs) %in% c("sem_rel", "sem_abs")]
+        coefs <- coefs[, !names(coefs) %in% c("sem_rel", "sem_abs"), drop = FALSE]
       }
-      print(coefs, ...)
+      print_vc_summary(round_vc_columns(coefs, digits), digits = digits, row.names = FALSE, ...)
 
       # Find optimal configurations
-      if ("g" %in% names(object$coefficients)) {
-        best_g <- object$coefficients[which.max(object$coefficients$g), ]
+      if ("g" %in% names(coefs) && nrow(coefs) > 0) {
+        best_g <- coefs[which.max(coefs$g), , drop = FALSE]
         cat("\nHighest G coefficient:\n")
-        print(best_g)
+        print_vc_summary(round_vc_columns(best_g, digits), digits = digits, row.names = FALSE)
       }
     }
   } else {
-    cat("Sample Sizes:\n")
-    for (name in names(object$n)) {
-      cat(sprintf(" %s: %.0f\n", name, object$n[[name]]))
+    if (!is.null(object$n_tibble) && nrow(object$n_tibble) > 0) {
+      cat("Sample Sizes (per dimension):\n")
+      dims <- unique(object$n_tibble$dim)
+      for (d in dims) {
+        dim_n <- object$n_tibble[object$n_tibble$dim == d, , drop = FALSE]
+        n_str <- paste(sprintf("%s = %s", dim_n$facet, dim_n$n), collapse = ", ")
+        cat(sprintf("  %s: %s\n", d, n_str))
+      }
+      cat("\n")
+    } else {
+      cat("Sample Sizes:\n")
+      print_dstudy_sample_sizes(object$n, nested_info)
+      cat("\n")
     }
-    cat("\n")
 
     cat("Variance Components:\n")
     vc_summary <- summarize_vc(object$variance_components, digits = digits, scale = scale)
@@ -852,9 +932,9 @@ summary.dstudy <- function(object, scale = c("variance", "sd"), digits = 4, sem 
     cat("Coefficients:\n")
     coefs <- object$coefficients
     if (!sem && all(c("sem_rel", "sem_abs") %in% names(coefs))) {
-      coefs <- coefs[, !names(coefs) %in% c("sem_rel", "sem_abs")]
+      coefs <- coefs[, !names(coefs) %in% c("sem_rel", "sem_abs"), drop = FALSE]
     }
-    print(coefs, ...)
+    print_vc_summary(round_vc_columns(coefs, digits), digits = digits, row.names = FALSE, ...)
   }
 
   invisible(object)
@@ -880,7 +960,7 @@ plot.gstudy <- function(x, type = c("variance", "proportion", "forest"), ...) {
 
   p <- switch(type,
     "variance" = {
-      ggplot2::ggplot(vc, ggplot2::aes(x = reorder(component, -var), y = var)) +
+      ggplot2::ggplot(vc, ggplot2::aes(x = stats::reorder(.data$component, -.data$var), y = .data$var)) +
         ggplot2::geom_bar(stat = "identity", fill = "steelblue") +
         ggplot2::coord_flip() +
         ggplot2::labs(
@@ -891,7 +971,7 @@ plot.gstudy <- function(x, type = c("variance", "proportion", "forest"), ...) {
         ggplot2::theme_minimal()
     },
     "proportion" = {
-      ggplot2::ggplot(vc, ggplot2::aes(x = reorder(component, -pct), y = pct)) +
+      ggplot2::ggplot(vc, ggplot2::aes(x = stats::reorder(.data$component, -.data$pct), y = .data$pct)) +
         ggplot2::geom_bar(stat = "identity", fill = "steelblue") +
         ggplot2::coord_flip() +
         ggplot2::labs(
@@ -909,9 +989,9 @@ plot.gstudy <- function(x, type = c("variance", "proportion", "forest"), ...) {
         )
         return(plot.gstudy(x, type = "variance", ...))
       }
-      ggplot2::ggplot(vc, ggplot2::aes(x = reorder(component, -var), y = var)) +
+      ggplot2::ggplot(vc, ggplot2::aes(x = stats::reorder(.data$component, -.data$var), y = .data$var)) +
         ggplot2::geom_point(size = 3) +
-        ggplot2::geom_errorbar(ggplot2::aes(ymin = lower, ymax = upper), width = 0.2) +
+        ggplot2::geom_errorbar(ggplot2::aes(ymin = .data$lower, ymax = .data$upper), width = 0.2) +
         ggplot2::coord_flip() +
         ggplot2::labs(
           title = "Variance Components with Confidence Intervals",
@@ -942,11 +1022,10 @@ plot.mgstudy <- function(x, type = c("variance", "proportion", "forest"), ...) {
   }
 
   vc <- x$variance_components
-  dimensions <- x$dimensions
 
   p <- switch(type,
     "variance" = {
-      ggplot2::ggplot(vc, ggplot2::aes(x = reorder(component, -var), y = var)) +
+      ggplot2::ggplot(vc, ggplot2::aes(x = stats::reorder(.data$component, -.data$var), y = .data$var)) +
         ggplot2::geom_bar(stat = "identity", fill = "steelblue") +
         ggplot2::coord_flip() +
         ggplot2::labs(
@@ -958,7 +1037,7 @@ plot.mgstudy <- function(x, type = c("variance", "proportion", "forest"), ...) {
         ggplot2::facet_wrap(~dim, scales = "free_x")
     },
     "proportion" = {
-      ggplot2::ggplot(vc, ggplot2::aes(x = reorder(component, -pct), y = pct)) +
+      ggplot2::ggplot(vc, ggplot2::aes(x = stats::reorder(.data$component, -.data$pct), y = .data$pct)) +
         ggplot2::geom_bar(stat = "identity", fill = "steelblue") +
         ggplot2::coord_flip() +
         ggplot2::labs(
@@ -976,9 +1055,9 @@ plot.mgstudy <- function(x, type = c("variance", "proportion", "forest"), ...) {
         )
         return(plot.mgstudy(x, type = "variance", ...))
       }
-      ggplot2::ggplot(vc, ggplot2::aes(x = reorder(component, -var), y = var)) +
+      ggplot2::ggplot(vc, ggplot2::aes(x = stats::reorder(.data$component, -.data$var), y = .data$var)) +
         ggplot2::geom_point(size = 3) +
-        ggplot2::geom_errorbar(ggplot2::aes(ymin = lower, ymax = upper), width = 0.2) +
+        ggplot2::geom_errorbar(ggplot2::aes(ymin = .data$lower, ymax = .data$upper), width = 0.2) +
         ggplot2::coord_flip() +
         ggplot2::labs(
           title = "Variance Components with Confidence Intervals by Dimension",
@@ -1028,7 +1107,15 @@ plot.dstudy <- function(x, type = c("coefficients", "sweep"), coefficient = c("b
       stop("No facet information available for sweep plot.", call. = FALSE)
     }
 
-    sweeping_facets <- facet_names[sapply(x$n, length) > 1]
+    sweeping_facets <- if (isTRUE(x$n_per_dim$is_sweep)) {
+      facet_names[vapply(facet_names, function(f) {
+        any(vapply(x$n_per_dim$n_list, function(dim_n) {
+          length(dim_n[[f]]) > 1
+        }, logical(1)))
+      }, logical(1))]
+    } else {
+      facet_names[sapply(x$n, length) > 1]
+    }
 
     if (length(sweeping_facets) == 0) {
       warning(
@@ -1057,7 +1144,7 @@ plot.dstudy <- function(x, type = c("coefficients", "sweep"), coefficient = c("b
       )
 
       if (!is.null(group_var)) {
-        p <- ggplot2::ggplot(coef_long, ggplot2::aes(x = .data[[x_var]], y = value, color = .data[[group_var]], group = .data[[group_var]])) +
+        p <- ggplot2::ggplot(coef_long, ggplot2::aes(x = .data[[x_var]], y = .data$value, color = .data[[group_var]], group = .data[[group_var]])) +
           ggplot2::geom_line(linewidth = 1) +
           ggplot2::geom_point(size = 2) +
           ggplot2::ylim(0, 1) +
@@ -1069,7 +1156,7 @@ plot.dstudy <- function(x, type = c("coefficients", "sweep"), coefficient = c("b
           ) +
           ggplot2::theme_minimal()
       } else {
-        p <- ggplot2::ggplot(coef_long, ggplot2::aes(x = .data[[x_var]], y = value, color = coefficient_type)) +
+        p <- ggplot2::ggplot(coef_long, ggplot2::aes(x = .data[[x_var]], y = .data$value, color = .data$coefficient_type)) +
           ggplot2::geom_line(linewidth = 1) +
           ggplot2::geom_point(size = 2) +
           ggplot2::ylim(0, 1) +
@@ -1129,20 +1216,60 @@ plot.dstudy <- function(x, type = c("coefficients", "sweep"), coefficient = c("b
       stop("Coefficients not available for plotting.", call. = FALSE)
     }
 
-    coef_df <- data.frame(
-      coefficient = c("G (Relative)", "Phi (Absolute)"),
-      value = c(coefs$g[1], coefs$phi[1])
-    )
+    if ("estimate" %in% names(coefs) && any(coefs$estimate == "scaled")) {
+      coefs <- coefs[coefs$estimate == "scaled", , drop = FALSE]
+    }
 
-    p <- ggplot2::ggplot(coef_df, ggplot2::aes(x = coefficient, y = value)) +
-      ggplot2::geom_bar(stat = "identity", fill = c("steelblue", "coral")) +
-      ggplot2::ylim(0, 1) +
-      ggplot2::labs(
-        title = "Generalizability and Dependability Coefficients",
-        x = "Coefficient Type",
-        y = "Value"
+    cols_to_plot <- if (coefficient == "both") c("g", "phi") else coefficient
+    label_map <- c(g = "G (Relative)", phi = "Phi (Absolute)")
+    is_mv <- isTRUE(x$is_multivariate) && "dim" %in% names(coefs) && length(unique(coefs$dim)) > 1
+
+    if (is_mv) {
+      dim_levels <- c(setdiff(unique(coefs$dim), "Composite"),
+                      intersect("Composite", unique(coefs$dim)))
+      coef_long <- tidyr::pivot_longer(
+        coefs,
+        cols = dplyr::all_of(cols_to_plot),
+        names_to = "coefficient_type",
+        values_to = "value"
+      )
+      coef_long$dim <- factor(coef_long$dim, levels = dim_levels)
+      coef_long$coefficient_type <- factor(
+        coef_long$coefficient_type,
+        levels = cols_to_plot,
+        labels = unname(label_map[cols_to_plot])
+      )
+
+      p <- ggplot2::ggplot(
+        coef_long,
+        ggplot2::aes(x = .data$dim, y = .data$value, fill = .data$coefficient_type)
       ) +
-      ggplot2::theme_minimal()
+        ggplot2::geom_col(position = ggplot2::position_dodge(width = 0.7), width = 0.65) +
+        ggplot2::ylim(0, 1) +
+        ggplot2::labs(
+          title = "Generalizability and Dependability Coefficients by Dimension",
+          x = "Dimension",
+          y = "Value",
+          fill = "Coefficient"
+        ) +
+        ggplot2::theme_minimal()
+    } else {
+      coef_df <- data.frame(
+        coefficient = factor(unname(label_map[cols_to_plot]), levels = unname(label_map[cols_to_plot])),
+        value = vapply(cols_to_plot, function(col) coefs[[col]][1], numeric(1))
+      )
+      fill_vals <- c("G (Relative)" = "steelblue", "Phi (Absolute)" = "coral")
+
+      p <- ggplot2::ggplot(coef_df, ggplot2::aes(x = .data$coefficient, y = .data$value)) +
+        ggplot2::geom_col(fill = unname(fill_vals[as.character(coef_df$coefficient)])) +
+        ggplot2::ylim(0, 1) +
+        ggplot2::labs(
+          title = "Generalizability and Dependability Coefficients",
+          x = "Coefficient Type",
+          y = "Value"
+        ) +
+        ggplot2::theme_minimal()
+    }
 
     print(p)
     invisible(p)
@@ -1283,11 +1410,22 @@ glance.dstudy <- function(x, digits = 4, ...) {
   }
 
   has_dim <- "dim" %in% names(vc)
-  n_dim <- if (has_dim) length(unique(vc$dim)) else 0L
-
   if (has_dim) {
     vc <- vc[vc$dim != "Composite", , drop = FALSE]
   }
+  n_dim <- if (has_dim) length(unique(vc$dim)) else 0L
+
+  coef <- x$coefficients
+  if (!is.null(coef) && is.data.frame(coef)) {
+    if ("estimate" %in% names(coef) && any(coef$estimate == "scaled")) {
+      coef <- coef[coef$estimate == "scaled", , drop = FALSE]
+    }
+    if ("dim" %in% names(coef)) {
+      coef <- coef[coef$dim != "Composite", , drop = FALSE]
+    }
+  }
+
+  is_sweep <- isTRUE(x$is_sweep)
 
   if (has_dim && n_dim > 1L) {
     components <- unique(vc$component)
@@ -1303,28 +1441,69 @@ glance.dstudy <- function(x, digits = 4, ...) {
       c <- match(vc$dim[i], names(out))
       out[[c]][r] <- round(vc[[var_col]][i], digits)
     }
-    coef <- x$coefficients
-    g_vec <- phi_vec <- stats::setNames(rep(NA_real_, length(dims)), dims)
-    if (!is.null(coef) && "g" %in% names(coef)) {
-      g_vec[as.character(coef$dim)] <- round(coef$g, digits)
+
+    if (is_sweep && !is.null(coef) && nrow(coef) > length(dims)) {
+      g_list <- stats::setNames(
+        lapply(dims, function(d) {
+          if ("g" %in% names(coef)) round(coef$g[as.character(coef$dim) == d], digits) else NA_real_
+        }),
+        dims
+      )
+      phi_list <- stats::setNames(
+        lapply(dims, function(d) {
+          if ("phi" %in% names(coef)) round(coef$phi[as.character(coef$dim) == d], digits) else NA_real_
+        }),
+        dims
+      )
+      out$g <- rep(list(g_list), nrow(out))
+      out$phi <- rep(list(phi_list), nrow(out))
+    } else {
+      g_vec <- phi_vec <- stats::setNames(rep(NA_real_, length(dims)), dims)
+      if (!is.null(coef) && "g" %in% names(coef) && nrow(coef) > 0) {
+        g_vec[as.character(coef$dim)] <- round(coef$g, digits)
+      }
+      if (!is.null(coef) && "phi" %in% names(coef) && nrow(coef) > 0) {
+        phi_vec[as.character(coef$dim)] <- round(coef$phi, digits)
+      }
+      out$g <- rep(list(g_vec), nrow(out))
+      out$phi <- rep(list(phi_vec), nrow(out))
     }
-    if (!is.null(coef) && "phi" %in% names(coef)) {
-      phi_vec[as.character(coef$dim)] <- round(coef$phi, digits)
-    }
-    out$g <- list(g_vec)
-    out$phi <- list(phi_vec)
     tibble::as_tibble(out)
   } else {
-    out <- as.list(round(vc[[var_col]], digits))
-    names(out) <- paste0("var_unscaled_", vc$component)
-    coef <- x$coefficients
-    if (!is.null(coef) && "g" %in% names(coef)) {
-      out$g <- round(coef$g, digits)
+    var_vals <- as.list(round(vc[[var_col]], digits))
+    names(var_vals) <- paste0("var_unscaled_", vc$component)
+
+    if (is_sweep && !is.null(coef) && nrow(coef) > 1L) {
+      metric_cols <- c(
+        "dim", "estimate", "uni", "sigma2_delta", "sigma2_delta_abs",
+        "g", "phi", "phi_cut", "sem_rel", "sem_abs",
+        "g_LL", "g_UL", "phi_LL", "phi_UL", "phi_cut_LL", "phi_cut_UL"
+      )
+      sweep_cols <- setdiff(names(coef), metric_cols)
+      out <- list()
+      for (sc in sweep_cols) {
+        out[[sc]] <- coef[[sc]]
+      }
+      for (nm in names(var_vals)) {
+        out[[nm]] <- rep(var_vals[[nm]], nrow(coef))
+      }
+      if ("g" %in% names(coef)) {
+        out$g <- round(coef$g, digits)
+      }
+      if ("phi" %in% names(coef)) {
+        out$phi <- round(coef$phi, digits)
+      }
+      tibble::as_tibble(out)
+    } else {
+      out <- var_vals
+      if (!is.null(coef) && "g" %in% names(coef) && nrow(coef) > 0) {
+        out$g <- round(coef$g[1], digits)
+      }
+      if (!is.null(coef) && "phi" %in% names(coef) && nrow(coef) > 0) {
+        out$phi <- round(coef$phi[1], digits)
+      }
+      tibble::as_tibble(out)
     }
-    if (!is.null(coef) && "phi" %in% names(coef)) {
-      out$phi <- round(coef$phi, digits)
-    }
-    tibble::as_tibble(out)
   }
 }
 
@@ -1349,18 +1528,9 @@ glance.mgstudy <- function(x, ...) {
   )
 }
 
-#' Variance-Covariance Matrix Extractor Generic
-#'
-#' Generic function for extracting variance-covariance matrices from fitted models.
-#' Dispatches to the appropriate method based on the class of the object.
-#'
-#' @param x An object from which to extract variance components.
-#' @param ... Additional arguments passed to methods.
-#' @return Variance-covariance matrices or posterior summaries, depending on the method.
+#' @importFrom lme4 VarCorr
 #' @export
-VarCorr <- function(x, ...) {
-  UseMethod("VarCorr")
-}
+lme4::VarCorr
 
 #' Extract Variance-Covariance Matrices from gstudy Objects
 #'
@@ -1369,6 +1539,8 @@ VarCorr <- function(x, ...) {
 #' used to fit the model.
 #'
 #' @param x A gstudy object.
+#' @param sigma Optional residual standard deviation scaling factor (forwarded to
+#'   \code{\link[lme4:VarCorr]{lme4::VarCorr}} for lme4 models).
 #' @param ... Additional arguments passed to the underlying VarCorr method
 #' (e.g., \code{\link[lme4:VarCorr]{lme4::VarCorr}} or
 #' \code{\link[brms:VarCorr]{brms::VarCorr}}).
@@ -1377,7 +1549,7 @@ VarCorr <- function(x, ...) {
 #' posterior summaries.
 #' @method VarCorr gstudy
 #' @export
-VarCorr.gstudy <- function(x, ...) {
+VarCorr.gstudy <- function(x, sigma = 1, ...) {
   if (!inherits(x, "gstudy") && !inherits(x, "mgstudy")) {
     stop("x must be a gstudy object", call. = FALSE)
   }
@@ -1385,31 +1557,9 @@ VarCorr.gstudy <- function(x, ...) {
   model <- x$model
 
   if (x$estimator == "lme4") {
-    lme4::VarCorr(model, ...)
+    lme4::VarCorr(model, sigma = sigma, ...)
   } else if (x$estimator == "brms") {
-    if (x$is_multivariate) {
-      resp_names <- NULL
-      if (!is.null(model$formula) && inherits(model$formula, "mvbrmsformula")) {
-        resp_names <- model$formula$responses
-      }
-      if (is.null(resp_names) && !is.null(model$formula) && !is.null(model$formula$formula)) {
-        bform <- model$formula$formula
-        if (inherits(bform, "list") && length(bform) > 0) {
-          resp_names <- names(bform)
-        }
-      }
-      if (is.null(resp_names) || length(resp_names) <= 1) {
-        brms::VarCorr(model, ...)
-      } else {
-        result <- list()
-        for (resp in resp_names) {
-          result[[resp]] <- brms::VarCorr(model, resp = resp, ...)
-        }
-        result
-      }
-    } else {
-      brms::VarCorr(model, ...)
-    }
+    brms::VarCorr(model, ...)
   } else if (x$estimator == "aov") {
     # VarCorr for method of moments estimator
     model <- x$model
@@ -1511,17 +1661,121 @@ VarCorr.gstudy <- function(x, ...) {
 #' @export
 VarCorr.mgstudy <- VarCorr.gstudy
 
-#' Random Effects Extractor Generic
-#'
-#' Generic function for extracting random effects (BLUPs/conditional modes) from fitted models.
-#' Dispatches to the appropriate method based on the class of the object.
-#'
-#' @param object An object from which to extract random effects.
-#' @param ... Additional arguments passed to methods.
-#' @return Random effects from the fitted model.
+#' @importFrom lme4 ranef
 #' @export
-ranef <- function(object, ...) {
-  UseMethod("ranef")
+lme4::ranef
+
+#' Compute Empirical BLUPs for ANOVA-based Estimation
+#'
+#' Computes centered main-effect deviations, interaction deviations (with
+#' lower-order marginal means subtracted via inclusion-exclusion), and
+#' within-parent deviations for nested facets rewritten by [adapt_aov_formula()],
+#' restoring user-supplied component names from `aov_name_mapping`.
+#'
+#' @keywords internal
+compute_aov_eblups <- function(data, y_vec, random_facet_specs, name_mapping = NULL) {
+  valid <- !is.na(y_vec)
+  if (!any(valid)) {
+    return(list())
+  }
+  data_v <- data[valid, , drop = FALSE]
+  y_v <- y_vec[valid]
+  grand_mean <- mean(y_v)
+
+  # Precompute marginal cell means for any subset of facets
+  subset_means <- function(fvec) {
+    if (length(fvec) == 0) {
+      return(grand_mean)
+    }
+    key <- if (length(fvec) == 1) {
+      as.character(data_v[[fvec]])
+    } else {
+      as.character(interaction(data_v[, fvec, drop = FALSE], drop = TRUE, sep = "."))
+    }
+    agg <- stats::aggregate(y_v, by = list(level = key), FUN = mean)
+    stats::setNames(agg$x, as.character(agg$level))
+  }
+
+  result <- list()
+  for (facet_spec in random_facet_specs) {
+    user_name <- if (!is.null(name_mapping) && facet_spec %in% names(name_mapping)) {
+      name_mapping[[facet_spec]]
+    } else {
+      facet_spec
+    }
+
+    if (grepl(":", facet_spec)) {
+      facet_parts <- trimws(strsplit(facet_spec, ":")[[1]])
+      if (!all(facet_parts %in% names(data_v))) next
+
+      # Nested facet rewritten from user single-facet spec (e.g. Rater:Task -> Rater):
+      # compute rater mean minus its nesting parent mean, indexed by Rater level.
+      if (!grepl(":", user_name) && user_name %in% facet_parts && length(facet_parts) >= 2) {
+        parent_facets <- setdiff(facet_parts, user_name)
+        child_means <- subset_means(user_name)
+        parent_means <- subset_means(parent_facets)
+
+        # Map each child level to its parent level key
+        child_keys <- as.character(data_v[[user_name]])
+        parent_keys <- if (length(parent_facets) == 1) {
+          as.character(data_v[[parent_facets]])
+        } else {
+          as.character(interaction(data_v[, parent_facets, drop = FALSE], drop = TRUE, sep = "."))
+        }
+        first_idx <- match(names(child_means), child_keys)
+        matched_parents <- parent_keys[first_idx]
+        eblup <- stats::setNames(
+          as.numeric(child_means) - as.numeric(parent_means[matched_parents]),
+          names(child_means)
+        )
+        result[[user_name]] <- eblup
+      } else {
+        # Crossed interaction: subtract all lower-order marginal effects via
+        # inclusion-exclusion so main effects are not double-counted in the
+        # interaction BLUPs: for 2-way a:b, ybar_{ab} - ybar_a - ybar_b + ybar_..
+        k <- length(facet_parts)
+        cell_df <- unique(data_v[, facet_parts, drop = FALSE])
+        for (p in facet_parts) {
+          cell_df[[p]] <- as.character(cell_df[[p]])
+        }
+        cell_keys <- apply(cell_df[, facet_parts, drop = FALSE], 1, paste, collapse = ".")
+        full_means <- subset_means(facet_parts)
+        # Keep deterministic ordering matching full_means
+        ord <- match(names(full_means), cell_keys)
+        cell_df <- cell_df[ord, , drop = FALSE]
+        eff <- as.numeric(full_means)
+
+        # Inclusion-exclusion over proper subsets S of facet_parts:
+        # sign = (-1)^(k - |S|)
+        if (k >= 2) {
+          for (sz in 0:(k - 1)) {
+            sgn <- (-1)^(k - sz)
+            if (sz == 0) {
+              eff <- eff + sgn * grand_mean
+            } else {
+              combos <- utils::combn(facet_parts, sz, simplify = FALSE)
+              for (sub_facets in combos) {
+                sm <- subset_means(sub_facets)
+                sub_keys <- if (length(sub_facets) == 1) {
+                  cell_df[[sub_facets]]
+                } else {
+                  apply(cell_df[, sub_facets, drop = FALSE], 1, paste, collapse = ".")
+                }
+                eff <- eff + sgn * as.numeric(sm[sub_keys])
+              }
+            }
+          }
+        }
+        result[[user_name]] <- stats::setNames(eff, names(full_means))
+      }
+    } else {
+      if (!facet_spec %in% names(data_v)) next
+      fm <- subset_means(facet_spec)
+      result[[user_name]] <- stats::setNames(as.numeric(fm) - grand_mean, names(fm))
+    }
+  }
+
+  result
 }
 
 #' Extract Random Effects from gstudy Objects
@@ -1551,121 +1805,24 @@ ranef.gstudy <- function(object, ...) {
   } else if (object$estimator == "brms") {
     brms::ranef(model, ...)
   } else if (object$estimator == "aov") {
-    # Empirical BLUPs for method of moments
-    model <- object$model
     data <- object$data
+    random_facet_specs <- model$random_facet_specs
+    name_mapping <- model$aov_name_mapping
 
-    # Check if multivariate
     if (object$is_multivariate) {
-      # Multivariate method of moments - empirical BLUPs
       responses <- model$responses
-      random_facet_specs <- model$random_facet_specs
-
       result <- list()
-
       for (resp in responses) {
-        # Compute grand mean for this response
-        grand_mean <- mean(data[[resp]], na.rm = TRUE)
-
-        resp_result <- list()
-
-        for (facet_spec in random_facet_specs) {
-          # Check if this is an interaction term (contains ":")
-          if (grepl(":", facet_spec)) {
-            # Interaction term: create combined factor
-            # e.g., "rater:item" -> paste rater and item values
-            facet_parts <- strsplit(facet_spec, ":")[[1]]
-            facet_parts <- trimws(facet_parts)
-
-            # Check if all parts exist in data
-            if (!all(facet_parts %in% names(data))) next
-
-            # Create combined factor
-            combined_factor <- interaction(data[, facet_parts, drop = FALSE], drop = TRUE)
-
-            # Compute means by combined factor level
-            resp_data <- data[[resp]]
-            facet_means <- aggregate(
-              resp_data,
-              by = list(facet = combined_factor),
-              FUN = mean, na.rm = TRUE
-            )
-          } else {
-            # Simple facet
-            if (!facet_spec %in% names(data)) next
-
-            # Compute means by facet level
-            facet_means <- aggregate(
-              data[[resp]],
-              by = list(facet = data[[facet_spec]]),
-              FUN = mean, na.rm = TRUE
-            )
-          }
-
-          # Empirical BLUPs = level mean - grand mean
-          eblup <- setNames(
-            facet_means$x - grand_mean,
-            facet_means$facet
-          )
-
-          resp_result[[facet_spec]] <- eblup
-        }
-
-        result[[resp]] <- resp_result
+        result[[resp]] <- compute_aov_eblups(
+          data, data[[resp]], random_facet_specs, name_mapping = name_mapping
+        )
       }
-
       return(result)
     } else {
-      # Univariate method of moments
       response <- model$response
-      random_facet_specs <- model$random_facet_specs
-
-      # Compute grand mean
-      grand_mean <- mean(data[[response]], na.rm = TRUE)
-
-      result <- list()
-
-      for (facet_spec in random_facet_specs) {
-        # Check if this is an interaction term (contains ":")
-        if (grepl(":", facet_spec)) {
-          # Interaction term: create combined factor
-          facet_parts <- strsplit(facet_spec, ":")[[1]]
-          facet_parts <- trimws(facet_parts)
-
-          # Check if all parts exist in data
-          if (!all(facet_parts %in% names(data))) next
-
-          # Create combined factor
-          combined_factor <- interaction(data[, facet_parts, drop = TRUE], drop = TRUE)
-
-          # Compute means by combined factor level
-          facet_means <- aggregate(
-            data[[response]],
-            by = list(facet = combined_factor),
-            FUN = mean, na.rm = TRUE
-          )
-        } else {
-          # Simple facet
-          if (!facet_spec %in% names(data)) next
-
-          # Compute means by facet level
-          facet_means <- aggregate(
-            data[[response]],
-            by = list(facet = data[[facet_spec]]),
-            FUN = mean, na.rm = TRUE
-          )
-        }
-
-        # Empirical BLUPs = level mean - grand mean
-        eblup <- setNames(
-          facet_means$x - grand_mean,
-          facet_means$facet
-        )
-
-        result[[facet_spec]] <- eblup
-      }
-
-      return(result)
+      return(compute_aov_eblups(
+        data, data[[response]], random_facet_specs, name_mapping = name_mapping
+      ))
     }
   } else {
     stop("Unknown estimator: ", object$estimator, call. = FALSE)
@@ -1676,11 +1833,22 @@ ranef.gstudy <- function(object, ...) {
 #' @export
 ranef.mgstudy <- ranef.gstudy
 
+#' Extract Grand Mean(s) from a G-Study Object
+#'
+#' Extracts the estimated grand mean (intercept) from a fitted univariate
+#' `gstudy` object, or a named list of dimension-specific grand means from a
+#' multivariate `mgstudy` object (supporting `lme4`, `brms`, and `aov`
+#' estimators, including wide- and long-format multivariate `brms` fits).
+#'
+#' @param gstudy_obj A `gstudy` or `mgstudy` object from [gstudy()].
+#' @return For `gstudy` objects, a numeric scalar giving the grand mean. For
+#'   `mgstudy` objects, a named list of numeric grand means (one per dimension).
 #' @export
 extract_grand_mean <- function(gstudy_obj) {
   UseMethod("extract_grand_mean")
 }
 
+#' @rdname extract_grand_mean
 #' @export
 extract_grand_mean.gstudy <- function(gstudy_obj) {
   model <- gstudy_obj$model
@@ -1712,22 +1880,50 @@ extract_grand_mean.gstudy <- function(gstudy_obj) {
   stop("Could not extract grand mean from model", call. = FALSE)
 }
 
+#' @rdname extract_grand_mean
 #' @export
 extract_grand_mean.mgstudy <- function(gstudy_obj) {
   model <- gstudy_obj$model
   dimensions <- gstudy_obj$dimensions
   estimator <- gstudy_obj$estimator
+  is_long <- isTRUE(gstudy_obj$long_format_multivariate) && !is.null(gstudy_obj$dimension_var)
 
   mu_y <- list()
 
   if (estimator == "brms") {
-    fe <- brms::fixef(model)
-    for (d in dimensions) {
-      param_name <- paste0(d, "_Intercept")
-      if (param_name %in% rownames(fe)) {
-        mu_y[[d]] <- fe[param_name, "Estimate"]
-      } else {
-        mu_y[[d]] <- mean(gstudy_obj$data[[d]], na.rm = TRUE)
+    fe <- tryCatch(brms::fixef(model), error = function(e) NULL)
+    if (is_long) {
+      dim_var <- gstudy_obj$dimension_var
+      resp_col <- extract_response_names(gstudy_obj$formula)[1]
+      for (d in dimensions) {
+        fe_candidates <- c(
+          paste0(dim_var, d),
+          paste0(dim_var, gsub(" ", "_", d)),
+          d,
+          paste0(d, "_Intercept")
+        )
+        matched <- if (!is.null(fe)) intersect(fe_candidates, rownames(fe)) else character(0)
+        if (length(matched) > 0) {
+          mu_y[[d]] <- unname(fe[matched[1], "Estimate"])
+        } else if (!is.null(gstudy_obj$data) &&
+            dim_var %in% names(gstudy_obj$data) &&
+            resp_col %in% names(gstudy_obj$data)) {
+          idx <- !is.na(gstudy_obj$data[[dim_var]]) & as.character(gstudy_obj$data[[dim_var]]) == d
+          mu_y[[d]] <- mean(gstudy_obj$data[[resp_col]][idx], na.rm = TRUE)
+        } else {
+          mu_y[[d]] <- NA_real_
+        }
+      }
+    } else {
+      for (d in dimensions) {
+        param_name <- paste0(d, "_Intercept")
+        if (!is.null(fe) && param_name %in% rownames(fe)) {
+          mu_y[[d]] <- unname(fe[param_name, "Estimate"])
+        } else if (!is.null(gstudy_obj$data) && d %in% names(gstudy_obj$data)) {
+          mu_y[[d]] <- mean(gstudy_obj$data[[d]], na.rm = TRUE)
+        } else {
+          mu_y[[d]] <- NA_real_
+        }
       }
     }
   } else if (estimator == "aov") {

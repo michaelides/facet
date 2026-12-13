@@ -8,24 +8,27 @@ validate_cut_score_ci(
   gstudy_obj,
   cut_score = NULL,
   ci = NULL,
-  probs = c(0.025, 0.975)
+  probs = c(0.025, 0.975),
+  weights = NULL
 )
 }
 \arguments{
 \item{gstudy_obj}{A gstudy or mgstudy object}
 
-\item{cut_score}{Optional cutoff score}
+\item{cut_score}{Optional cutoff score(s)}
 
 \item{ci}{Credible interval specification}
 
 \item{probs}{Probability levels for credible intervals}
+
+\item{weights}{Optional composite weights}
 }
 \value{
-A list with mu_y, ci (possibly modified), probs
+A list with mu_y, ci (possibly modified), probs, cut_score_resolved
 }
 \description{
-Extracts grand mean if cut_score provided, validates ci parameter
-against estimator, validates probs, and warns if phi-cut CI requested
-without cut_score.
+Extracts grand mean if cut_score provided, resolves scalar or named-vector
+cut scores, validates ci parameter against estimator, validates probs, and
+warns if phi-cut CI requested without cut_score.
 }
 \keyword{internal}

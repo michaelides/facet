@@ -1,6 +1,6 @@
 destination: docs
 
-url: https://github.com/yourorg/facet
+url: https://github.com/michaelides/facet
 template:
   bootstrap: 5
 

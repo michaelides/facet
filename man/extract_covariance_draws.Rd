@@ -4,12 +4,14 @@
 \alias{extract_covariance_draws}
 \title{Extract Covariance Draws from brms Model}
 \usage{
-extract_covariance_draws(model, dimensions)
+extract_covariance_draws(model, dimensions, draws = NULL)
 }
 \arguments{
 \item{model}{A fitted brms model object}
 
 \item{dimensions}{Character vector of dimension/response names}
+
+\item{draws}{Optional pre-extracted posterior draws matrix.}
 }
 \value{
 Named list with:

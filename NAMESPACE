@@ -18,6 +18,7 @@ S3method(plot,dstudy)
 S3method(plot,gstudy)
 S3method(plot,mgstudy)
 S3method(plot_ranef,gstudy)
+S3method(plot_ranef,mgstudy)
 S3method(print,dstudy)
 S3method(print,gstudy)
 S3method(print,mgstudy)
@@ -46,54 +47,94 @@ export(plot_ranef)
 export(prmse)
 export(ranef)
 export(simulate_gtheory_data)
-importFrom(broom,glance)
-importFrom(broom,tidy)
-importFrom(dplyr,any_of)
-importFrom(dplyr,arrange)
-importFrom(dplyr,bind_cols)
-importFrom(dplyr,bind_rows)
-importFrom(dplyr,c_across)
-importFrom(dplyr,case_when)
-importFrom(dplyr,desc)
-importFrom(dplyr,everything)
-importFrom(dplyr,filter)
-importFrom(dplyr,group_by)
-importFrom(dplyr,mutate)
-importFrom(dplyr,relocate)
-importFrom(dplyr,rowwise)
-importFrom(dplyr,select)
-importFrom(dplyr,slice)
-importFrom(dplyr,ungroup)
-importFrom(ggplot2,aes)
-importFrom(ggplot2,coord_flip)
-importFrom(ggplot2,element_text)
-importFrom(ggplot2,facet_grid)
-importFrom(ggplot2,facet_wrap)
-importFrom(ggplot2,geom_bar)
-importFrom(ggplot2,geom_col)
-importFrom(ggplot2,geom_errorbar)
-importFrom(ggplot2,geom_hline)
-importFrom(ggplot2,geom_line)
-importFrom(ggplot2,geom_point)
-importFrom(ggplot2,geom_pointrange)
-importFrom(ggplot2,ggplot)
-importFrom(ggplot2,labs)
-importFrom(ggplot2,theme)
-importFrom(ggplot2,theme_minimal)
-importFrom(ggplot2,ylim)
-importFrom(lme4,lmer)
+importFrom(brms,
+  bf,
+  brm
+)
+importFrom(broom,
+  glance,
+  tidy
+)
+importFrom(dplyr,
+  any_of,
+  arrange,
+  bind_cols,
+  bind_rows,
+  c_across,
+  case_when,
+  desc,
+  everything,
+  filter,
+  group_by,
+  mutate,
+  relocate,
+  rowwise,
+  select,
+  slice,
+  ungroup
+)
+importFrom(ggplot2,
+  aes,
+  coord_flip,
+  element_text,
+  facet_grid,
+  facet_wrap,
+  geom_bar,
+  geom_col,
+  geom_errorbar,
+  geom_hline,
+  geom_line,
+  geom_point,
+  geom_pointrange,
+  ggplot,
+  labs,
+  theme,
+  theme_minimal,
+  ylim
+)
+importFrom(lme4,
+  VarCorr,
+  lmer,
+  ranef
+)
 importFrom(magrittr,"%>%")
 importFrom(methods,is)
+importFrom(posterior,
+  as_draws_matrix,
+  extract_variable
+)
 importFrom(reformulas,findbars)
-importFrom(rlang,.data)
-importFrom(rlang,as_label)
-importFrom(rlang,as_name)
-importFrom(rlang,is_formula)
-importFrom(stats,as.formula)
-importFrom(stats,formula)
-importFrom(stats,terms)
-importFrom(tibble,as_tibble)
-importFrom(tibble,tibble)
-importFrom(tidyr,crossing)
-importFrom(tidyr,pivot_longer)
-importFrom(tidyr,pivot_wider)
+importFrom(rlang,
+  .data,
+  as_label,
+  as_name,
+  is_formula
+)
+importFrom(stats,
+  aggregate,
+  aov,
+  as.formula,
+  complete.cases,
+  cor,
+  cov,
+  formula,
+  optim,
+  qnorm,
+  quantile,
+  reorder,
+  rnorm,
+  sd,
+  setNames,
+  terms,
+  var
+)
+importFrom(tibble,
+  as_tibble,
+  tibble
+)
+importFrom(tidyr,
+  crossing,
+  pivot_longer,
+  pivot_wider
+)
+importFrom(utils,modifyList)

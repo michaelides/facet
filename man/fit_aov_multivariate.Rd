@@ -4,7 +4,14 @@
 \alias{fit_aov_multivariate}
 \title{Fit Multivariate Model Using ANOVA-based Estimation}
 \usage{
-fit_aov_multivariate(formula, data, unbalanced = FALSE, nested = NULL, ...)
+fit_aov_multivariate(
+  formula,
+  data,
+  unbalanced = FALSE,
+  nested = NULL,
+  conf_level = 0.95,
+  ...
+)
 }
 \arguments{
 \item{formula}{A formula for the model}

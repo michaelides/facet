@@ -4,7 +4,13 @@
 \alias{calculate_divided_variance}
 \title{Calculate Divided Variance Components}
 \usage{
-calculate_divided_variance(vc, n, object, residual_is = NULL)
+calculate_divided_variance(
+  vc,
+  n,
+  object,
+  residual_is = NULL,
+  nested_info = NULL
+)
 }
 \arguments{
 \item{vc}{Variance components tibble (unscaled, from G-study)}
@@ -14,22 +20,14 @@ calculate_divided_variance(vc, n, object, residual_is = NULL)
 \item{object}{Specification for object of measurement}
 
 \item{residual_is}{Character string specifying which facets make up the residual}
+
+\item{nested_info}{Optional list of nesting relationships}
 }
 \value{
 Tibble with additional 'var_divided' column
 }
 \description{
 Divides each variance component by the sample sizes of non-object facets
-that appear in that component. This provides an alternative scaling where:
-\itemize{
-\item Object component is NOT scaled (same as standard D-study)
-\item For non-object components, divides only by n for non-object facets in component
-\item For Residual, divides by product of all non-object facet sample sizes
-}
-}
-\details{
-This differs from standard D-study variance scaling in how interactions are handled.
-Standard D-study scales interactions by all facets in the component, while this
-method scales only by the non-object facets.
+(and their nesting ancestors) that appear in that component.
 }
 \keyword{internal}

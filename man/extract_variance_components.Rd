@@ -8,6 +8,7 @@ extract_variance_components(
   model,
   estimator,
   ci_method = "none",
+  conf_level = 0.95,
   nsim = 1000,
   boot.type = "perc",
   formula = NULL,

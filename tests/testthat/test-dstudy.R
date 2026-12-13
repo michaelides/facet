@@ -230,13 +230,12 @@ test_that("dstudy coefficients are between 0 and 1", {
   skip_if_not_installed("lme4")
   g <- gstudy(score ~ (1 | person) + (1 | rater), data = test_data)
   result <- dstudy(g, n = list(rater = 3))
-  
+
   # All coefficients should be between 0 and 1
   coef_values <- result$coefficients
-  if ("value" %in% names(coef_values)) {
-    expect_true(all(coef_values$value >= 0))
-    expect_true(all(coef_values$value <= 1))
-  }
+  expect_true(all(c("g", "phi") %in% names(coef_values)))
+  expect_true(all(coef_values$g >= 0 & coef_values$g <= 1))
+  expect_true(all(coef_values$phi >= 0 & coef_values$phi <= 1))
 })
 
 # =============================================================================
@@ -360,9 +359,23 @@ test_that("dstudy sets error to NULL when all error components match residual", 
   expect_null(result$error)
 })
 
+# `test_data` is built from an unseeded rnorm(100), so whether lme4 reports a
+# singular fit varies run to run (singular in 10 of 12 draws when measured).
+# These two tests assert the incidental singularity warning, so they use their
+# own seeded copy to stay deterministic.
+singular_fixture <- function(seed = 1) {
+  set.seed(seed)
+  data.frame(
+    score = rnorm(100),
+    person = factor(rep(1:20, 5)),
+    rater = factor(rep(1:5, each = 20))
+  )
+}
+
 test_that("dstudy does not warn when error does not match residual", {
   skip_if_not_installed("lme4")
-  g <- gstudy(score ~ (1 | person) + (1 | rater), data = test_data)
+  g <- suppressWarnings(gstudy(score ~ (1 | person) + (1 | rater),
+                               data = singular_fixture()))
 
   # Specify error component that doesn't match residual
   expect_warning(
@@ -376,7 +389,8 @@ test_that("dstudy does not warn when error does not match residual", {
 
 test_that("dstudy does not warn when error is NULL", {
   skip_if_not_installed("lme4")
-  g <- gstudy(score ~ (1 | person) + (1 | rater), data = test_data)
+  g <- suppressWarnings(gstudy(score ~ (1 | person) + (1 | rater),
+                               data = singular_fixture()))
 
   expect_warning(
     result <- dstudy(g, n = list(rater = 3)),
@@ -648,6 +662,7 @@ test_that("dstudy accepts simple estimation explicitly", {
 test_that("dstudy warns and refits when posterior requested with non-brms estimator", {
   skip_if_not_installed("lme4")
   skip_if_not_installed("brms")
+  skip_on_cran()
 
   g <- gstudy(score ~ (1 | person) + (1 | rater), data = test_data, estimator = "lme4")
 
@@ -662,6 +677,7 @@ test_that("dstudy warns and refits when posterior requested with non-brms estima
 
 test_that("dstudy posterior estimation returns posterior distributions", {
   skip_if_not_installed("brms")
+  skip_on_cran()
 
   g <- gstudy(score ~ (1 | person) + (1 | rater), data = test_data, estimator = "brms")
   result <- dstudy(g, n = list(rater = 3), estimation = "posterior")
@@ -679,6 +695,7 @@ test_that("dstudy posterior estimation returns posterior distributions", {
 
 test_that("dstudy posterior distributions are numeric vectors", {
   skip_if_not_installed("brms")
+  skip_on_cran()
 
   g <- gstudy(score ~ (1 | person) + (1 | rater), data = test_data, estimator = "brms")
   result <- dstudy(g, n = list(rater = 3), estimation = "posterior")
@@ -692,6 +709,7 @@ test_that("dstudy posterior distributions are numeric vectors", {
 
 test_that("dstudy posterior coefficients are means of distributions", {
   skip_if_not_installed("brms")
+  skip_on_cran()
 
   g <- gstudy(score ~ (1 | person) + (1 | rater), data = test_data, estimator = "brms")
   result <- dstudy(g, n = list(rater = 3), estimation = "posterior")
@@ -703,6 +721,7 @@ test_that("dstudy posterior coefficients are means of distributions", {
 
 test_that("dstudy posterior g is between 0 and 1", {
   skip_if_not_installed("brms")
+  skip_on_cran()
 
   g <- gstudy(score ~ (1 | person) + (1 | rater), data = test_data, estimator = "brms")
   result <- dstudy(g, n = list(rater = 3), estimation = "posterior")
@@ -713,6 +732,7 @@ test_that("dstudy posterior g is between 0 and 1", {
 
 test_that("dstudy posterior with sweep returns list of posteriors", {
   skip_if_not_installed("brms")
+  skip_on_cran()
 
   g <- gstudy(score ~ (1 | person) + (1 | rater), data = test_data, estimator = "brms")
   result <- dstudy(g, n = list(rater = c(2, 3)), estimation = "posterior")
@@ -729,6 +749,7 @@ test_that("dstudy posterior with sweep returns list of posteriors", {
 
 test_that("dstudy posterior estimation works with brms estimator without warning", {
   skip_if_not_installed("brms")
+  skip_on_cran()
 
   g <- gstudy(score ~ (1 | person) + (1 | rater), data = test_data, estimator = "brms")
 
@@ -1149,6 +1170,7 @@ test_that("estimate column is first when both estimates present", {
 test_that("dstudy with posterior estimation and n provided produces only scaled estimates", {
   skip_if_not_installed("lme4")
   skip_if_not_installed("brms")
+  skip_on_cran()
 
   test_data <- data.frame(
     score = rnorm(100),
@@ -1168,6 +1190,7 @@ test_that("dstudy with posterior estimation and n provided produces only scaled 
 test_that("dstudy with posterior estimation and no n provided produces both unscaled and scaled estimates", {
   skip_if_not_installed("lme4")
   skip_if_not_installed("brms")
+  skip_on_cran()
 
   test_data <- data.frame(
     score = rnorm(100),
@@ -1280,6 +1303,7 @@ test_that("scaled estimates correctly divide variance by sample sizes (brms)", {
 
 test_that("dstudy accepts ci parameter", {
   skip_if_not_installed("brms")
+  skip_on_cran()
   test_data <- data.frame(
     score = rnorm(100),
     person = factor(rep(1:20, 5)),
@@ -1292,6 +1316,7 @@ test_that("dstudy accepts ci parameter", {
 
 test_that("dstudy accepts probs parameter", {
   skip_if_not_installed("brms")
+  skip_on_cran()
   test_data <- data.frame(
     score = rnorm(100),
     person = factor(rep(1:20, 5)),
@@ -1331,6 +1356,7 @@ test_that("dstudy validates ci parameter values", {
 
 test_that("dstudy validates probs parameter", {
   skip_if_not_installed("brms")
+  skip_on_cran()
   test_data <- data.frame(
     score = rnorm(100),
     person = factor(rep(1:20, 5)),
@@ -1349,6 +1375,7 @@ test_that("dstudy validates probs parameter", {
 
 test_that("dstudy with brms estimator produces CI columns", {
   skip_if_not_installed("brms")
+  skip_on_cran()
   test_data <- data.frame(
     score = rnorm(100),
     person = factor(rep(1:20, 5)),
@@ -1364,6 +1391,7 @@ test_that("dstudy with brms estimator produces CI columns", {
 
 test_that("dstudy CI values are in correct order (LL < UL)", {
   skip_if_not_installed("brms")
+  skip_on_cran()
   test_data <- data.frame(
     score = rnorm(100),
     person = factor(rep(1:20, 5)),
@@ -1377,6 +1405,7 @@ test_that("dstudy CI values are in correct order (LL < UL)", {
 
 test_that("dstudy CI uses custom probs", {
   skip_if_not_installed("brms")
+  skip_on_cran()
   test_data <- data.frame(
     score = rnorm(100),
     person = factor(rep(1:20, 5)),
@@ -1392,6 +1421,7 @@ test_that("dstudy CI uses custom probs", {
 
 test_that("dstudy sweep with ci produces CI columns", {
   skip_if_not_installed("brms")
+  skip_on_cran()
   test_data <- data.frame(
     score = rnorm(100),
     person = factor(rep(1:20, 5)),
@@ -1407,6 +1437,7 @@ test_that("dstudy sweep with ci produces CI columns", {
 
 test_that("dstudy stores ci and probs in result", {
   skip_if_not_installed("brms")
+  skip_on_cran()
   test_data <- data.frame(
     score = rnorm(100),
     person = factor(rep(1:20, 5)),
@@ -1472,7 +1503,7 @@ test_that("dstudy computes composite coefficients for multivariate designs", {
 
   data <- data.frame(
     person = rep(1:n_persons, each = n_items * 2),
-    item = rep(rep(1:n_items, 2), n_persons),
+    item = rep(rep(1:n_items, each = 2), n_persons),
     dim = rep(c("A", "B"), n_persons * n_items)
   )
 
@@ -1512,12 +1543,13 @@ test_that("dstudy computes composite coefficients for multivariate designs", {
 
 test_that("dstudy computes composite variance components for multivariate posterior estimation", {
   skip_if_not_installed("brms")
+  skip_on_cran()
   set.seed(123)
   n_persons <- 20
   n_items <- 5
   data <- data.frame(
     person = rep(1:n_persons, each = n_items * 2),
-    item = rep(rep(1:n_items, 2), n_persons),
+    item = rep(rep(1:n_items, each = 2), n_persons),
     dim = rep(c("A", "B"), n_persons * n_items)
   )
 
@@ -1573,7 +1605,7 @@ test_that("composite coefficients are computed from posterior draws, not point e
   
   data <- data.frame(
     person = rep(1:n_persons, each = n_items * 2),
-    item = rep(rep(1:n_items, 2), n_persons),
+    item = rep(rep(1:n_items, each = 2), n_persons),
     dim = rep(c("A", "B"), n_persons * n_items)
   )
   
@@ -1647,7 +1679,7 @@ test_that("composite coefficients include credible intervals when ci requested",
   
   data <- data.frame(
     person = rep(1:n_persons, each = n_items * 2),
-    item = rep(rep(1:n_items, 2), n_persons),
+    item = rep(rep(1:n_items, each = 2), n_persons),
     dim = rep(c("A", "B"), n_persons * n_items)
   )
   
@@ -2047,9 +2079,12 @@ test_that("glance.dstudy values match variance_components$var_unscaled", {
   result <- glance(d)
   vc <- d$variance_components
 
+  # glance() rounds for display (4 dp by default) while the stored components
+  # keep full precision (P2-B), so compare against the rounded values.
   for (comp in vc$component) {
     col_name <- paste0("var_unscaled_", comp)
-    expect_equal(result[[col_name]], vc$var_unscaled[vc$component == comp],
+    expect_equal(result[[col_name]],
+      round(vc$var_unscaled[vc$component == comp], 4),
       tolerance = 1e-12)
   }
 })
@@ -2163,7 +2198,9 @@ test_that("glance.dstudy round-trips var_unscaled values for univariate", {
   for (comp in vc$component) {
     col_name <- paste0("var_unscaled_", comp)
     expect_true(col_name %in% names(result_list))
-    expect_equal(result_list[[col_name]], vc$var_unscaled[vc$component == comp],
+    # Display rounding, full-precision storage (P2-B)
+    expect_equal(result_list[[col_name]],
+      round(vc$var_unscaled[vc$component == comp], 4),
       tolerance = 1e-12)
   }
 })
@@ -2232,7 +2269,7 @@ test_that("glance.dstudy g and phi are list-columns for multivariate dstudy", {
 # 4-decimal-point display tests
 # =============================================================================
 
-test_that("dstudy variance components are stored at 4 decimal places by default", {
+test_that("dstudy carries full-precision variance components through (P2-B)", {
   skip_if_not_installed("lme4")
   g <- gstudy(score ~ (1 | person) + (1 | rater), data = test_data)
   d <- dstudy(g, n = list(rater = 3))
@@ -2241,11 +2278,22 @@ test_that("dstudy variance components are stored at 4 decimal places by default"
   expect_true("var_unscaled" %in% names(vc))
   expect_true("var_scaled" %in% names(vc))
 
-  # var_unscaled is copied directly from the g-study variance components and
-  # is therefore at 4 dp. var_scaled is the result of division and may not
-  # be at exactly 4 dp; we check it's close (within 1e-6).
-  expect_true(all(abs(vc$var_unscaled - round(vc$var_unscaled, 4)) < 1e-6, na.rm = TRUE))
-  expect_true(all(abs(vc$var_scaled - round(vc$var_scaled, 4)) < 1e-3, na.rm = TRUE))
+  # var_unscaled is copied straight from the G-study components, which are no
+  # longer rounded in place, so it must match them exactly.
+  gvc <- g$variance_components
+  for (comp in unique(vc$component)) {
+    stored <- gvc$var[gvc$component == comp]
+    if (length(stored) == 1) {
+      expect_equal(vc$var_unscaled[vc$component == comp][1], stored, tolerance = 1e-12)
+    }
+  }
+
+  # Display paths still round to 4 dp
+  tidied <- tidy(d)
+  num_cols <- names(tidied)[vapply(tidied, is.numeric, logical(1))]
+  for (col in setdiff(num_cols, c("Bulk_ESS", "Tail_ESS"))) {
+    expect_true(all(abs(tidied[[col]] - round(tidied[[col]], 4)) < 1e-6, na.rm = TRUE))
+  }
 })
 
 test_that("print.dstudy default uses 4 decimal places", {
@@ -2403,40 +2451,55 @@ test_that("compute_scale_factor_from_facets excludes object of measurement", {
   expect_equal(sf_main, 3)
 })
 
-test_that("brennan residual is divided by n_Rater only (n provided)", {
+test_that("brennan nested facets scale by n_Task * n_Rater (n provided)", {
   skip_if_not_installed("lme4")
   data(brennan)
   g <- gstudy(Score ~ (1 | Person) + (1 | Task) + (1 | Rater) +
                 (1 | Person:Task), data = brennan)
 
+  n_task <- 3
   n_rater <- 4
-  d <- dstudy(g, n = list(Task = 3, Rater = n_rater))
+  d <- dstudy(g, n = list(Task = n_task, Rater = n_rater))
 
   vc <- d$variance_components
+  rater_var_unscaled <- vc$var_unscaled[vc$component == "Rater"]
+  rater_var_scaled <- vc$var_scaled[vc$component == "Rater"]
   res_var_unscaled <- vc$var_unscaled[vc$component == "Residual"]
   res_var_scaled <- vc$var_scaled[vc$component == "Residual"]
 
-  # The residual (Person:Rater) should be divided by n_Rater only,
-  # not n_Person * n_Task * n_Rater
-  expect_equal(res_var_scaled, res_var_unscaled / n_rater, tolerance = 1e-10)
+  # Rater is nested in Task (Brennan p x t x (r:t)): n$Rater = 4 is raters per
+  # task (n'_r), so Rater and Residual (Person:Rater) divide by n'_t * n'_r = 12.
+  expect_equal(rater_var_scaled, rater_var_unscaled / (n_task * n_rater), tolerance = 1e-10)
+  expect_equal(res_var_scaled, res_var_unscaled / (n_task * n_rater), tolerance = 1e-10)
+  expect_equal(d$coefficients$g, 0.5514, tolerance = 5e-4)
+  expect_equal(d$coefficients$phi, 0.4636, tolerance = 5e-4)
 })
 
-test_that("brennan residual is divided by n_Rater only (auto-extracted n)", {
+test_that("brennan nested facets scale by n_Task * n_Rater (auto-extracted n)", {
   skip_if_not_installed("lme4")
   data(brennan)
   g <- gstudy(Score ~ (1 | Person) + (1 | Task) + (1 | Rater) +
                 (1 | Person:Task), data = brennan)
 
-  d <- dstudy(g)
+  d <- suppressMessages(dstudy(g))
+
+  # Auto-extracted n uses per-nesting-unit harmonic mean for nested facets
+  # (Task = 3, Rater = 4 per task), so n'_t * n'_r = 12 matches Brennan (2001).
+  expect_equal(d$n$Task, 3)
+  expect_equal(d$n$Rater, 4)
 
   vc <- d$variance_components
+  rater_var_unscaled <- vc$var_unscaled[vc$component == "Rater"]
+  rater_var_scaled <- vc$var_scaled[vc$component == "Rater"]
   res_var_unscaled <- vc$var_unscaled[vc$component == "Residual"]
   res_var_scaled <- vc$var_scaled[vc$component == "Residual"]
 
-  # When n is auto-extracted from G-study (Person=10, Task=3, Rater=12),
-  # residual Person:Rater should still divide by n_Rater=12 only
-  n_rater_gstudy <- length(unique(brennan$Rater))
-  expect_equal(res_var_scaled, res_var_unscaled / n_rater_gstudy, tolerance = 1e-10)
+  expect_equal(rater_var_scaled, rater_var_unscaled / 12, tolerance = 1e-10)
+  expect_equal(res_var_scaled, res_var_unscaled / 12, tolerance = 1e-10)
+
+  scaled_row <- d$coefficients[d$coefficients$estimate == "scaled", ]
+  expect_equal(scaled_row$g, 0.5514, tolerance = 5e-4)
+  expect_equal(scaled_row$phi, 0.4636, tolerance = 5e-4)
 })
 
 test_that("brennan Person:Task is divided by n_Task only (object excluded)", {

@@ -4,7 +4,14 @@
 \alias{fit_aov}
 \title{Fit a Model Using ANOVA-based Estimation}
 \usage{
-fit_aov(formula, data, unbalanced = FALSE, nested = NULL, ...)
+fit_aov(
+  formula,
+  data,
+  unbalanced = FALSE,
+  nested = NULL,
+  conf_level = 0.95,
+  ...
+)
 }
 \arguments{
 \item{formula}{A formula for the model (lme4 style), e.g., \code{y ~ (1 | facet1) + (1 | facet2)}.}
@@ -14,6 +21,12 @@ fit_aov(formula, data, unbalanced = FALSE, nested = NULL, ...)
 \item{unbalanced}{Logical. If TRUE, enables unbalanced multivariate estimation
 using Henderson's Method III. Each dimension is analyzed with its available data.
 Default is FALSE.}
+
+\item{nested}{Optional named list overriding auto-detected nesting
+relationships (e.g., \code{list(Rater = "Task")} to override the
+"Rater is nested in Task" detection for the \code{brennan} dataset).}
+
+\item{conf_level}{Numeric confidence level in (0, 1) for correlation intervals (default 0.95).}
 
 \item{...}{Additional arguments (currently unused).}
 }
@@ -30,6 +43,17 @@ An object of class "aovfit" containing:
 \description{
 Fits a mixed effects model using the method of moments (ANOVA-based)
 variance component estimation. Works best with balanced designs.
+}
+\details{
+Variance components are estimated via Henderson's Method I (the ANOVA
+method of moments). The system of Expected Mean Square (EMS) equations
+is built from the design's nesting/crossing structure and solved
+bottom-up: residual first, then higher-order interactions, then main
+effects. Each subsequent variance component is computed by substituting
+the already-estimated lower-order components into its EMS equation.
+For nested designs such as the \code{brennan} p x t x (r:t) example this
+reproduces Brennan (2001, ch. 2) AOM variance components to 4 d.p.
+(Task = 0.3252, Rater:Task = 0.6475).
 }
 \examples{
 \dontrun{

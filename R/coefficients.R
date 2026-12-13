@@ -24,17 +24,21 @@ NULL
 #' @return The scale factor (numeric).
 #'
 #' @keywords internal
-compute_scale_factor_from_facets <- function(facets, n, object_spec = NULL) {
+compute_scale_factor_from_facets <- function(facets, n, object_spec = NULL, nested_info = NULL) {
   if (length(facets) == 0 || identical(facets, "Residual")) {
     return(1)
   }
 
+  non_object_facets <- if (!is.null(object_spec)) setdiff(facets, object_spec) else facets
+  expanded_facets <- expand_nested_facets(non_object_facets, nested_info)
+  if (!is.null(object_spec)) {
+    expanded_facets <- setdiff(expanded_facets, object_spec)
+  }
+
   scale_factor <- 1
-  for (facet in facets) {
+  for (facet in expanded_facets) {
     if (facet %in% names(n)) {
-      if (is.null(object_spec) || !(facet %in% object_spec)) {
-        scale_factor <- scale_factor * n[[facet]]
-      }
+      scale_factor <- scale_factor * n[[facet]]
     }
   }
   scale_factor
@@ -54,33 +58,35 @@ compute_scale_factor_from_facets <- function(facets, n, object_spec = NULL) {
 #' @param n_provided Logical indicating if n was explicitly provided.
 #' @param residual_is Character string specifying residual composition
 #'   (e.g., "Person:Rater"). Used only when `comp == "Residual"`.
+#' @param nested_info Optional list of nesting relationships.
 #' @return The scale factor for this component.
 #'
 #' @keywords internal
-compute_component_scale_factor <- function(comp, n, object_spec, n_provided, residual_is = NULL) {
-  if (comp %in% object_spec) {
-    return(1)
-  }
+compute_component_scale_factor <- function(comp, n, object_spec, n_provided, residual_is = NULL, nested_info = NULL) {
+  unname(compute_component_divisors(comp, n, object_spec, residual_is = residual_is, nested_info = nested_info))
+}
 
-  # ponytail: scale whenever n is non-empty (mirrors calculate_divided_variance used
-  # by the aov/lme4 path). n_provided is retained for API stability but is a no-op
-  # gate — auto-derived n must also scale.
-  if (length(n) > 0) {
+# Shared scaling rule for point estimates and posterior draws. Aggregation adds
+# missing facet sizes from the G-study, but never divides by the object itself.
+compute_component_divisors <- function(components, n, object_spec, aggregation = NULL,
+  residual_is = NULL, facet_n = NULL, nested_info = NULL) {
+  for (facet in parse_specification(aggregation)) {
+    if (is.null(n[[facet]]) && facet %in% names(facet_n)) {
+      n[[facet]] <- facet_n[[facet]]
+    }
+  }
+  stats::setNames(vapply(components, function(comp) {
+    if (comp %in% object_spec) return(1)
     if (comp == "Residual") {
-      return(compute_residual_divisor(residual_is, n, object_spec))
+      return(compute_residual_divisor(residual_is, n, object_spec, nested_info = nested_info))
     }
-
-    comp_facets <- parse_component_facets(comp)
-    scale_factor <- 1
-    for (f in comp_facets) {
-      if (f %in% names(n) && !(f %in% object_spec)) {
-        scale_factor <- scale_factor * n[[f]]
-      }
-    }
-    return(scale_factor)
-  }
-
-  return(1)
+    compute_scale_factor_from_facets(
+      parse_component_facets(comp),
+      n,
+      object_spec = object_spec,
+      nested_info = nested_info
+    )
+  }, numeric(1), USE.NAMES = FALSE), components)
 }
 
 #' Calculate D-Study Variance Components
@@ -110,7 +116,7 @@ compute_component_scale_factor <- function(comp, n, object_spec, n_provided, res
 #' When aggregation is specified, returns both scaled and unscaled estimates.
 #'
 #' @keywords internal
-calculate_dstudy_variance <- function(vc, n, object, aggregation = NULL, n_provided = FALSE, residual_is = NULL, facet_n = NULL) {
+calculate_dstudy_variance <- function(vc, n, object, aggregation = NULL, n_provided = FALSE, residual_is = NULL, facet_n = NULL, nested_info = NULL) {
   d_vc <- vc
 
   object_spec <- parse_specification(object)
@@ -144,41 +150,49 @@ calculate_dstudy_variance <- function(vc, n, object, aggregation = NULL, n_provi
     additional_agg_facets <- character(0)
   }
 
+  comp_expanded_facets <- function(c) {
+    raw_facets <- if (c == "Residual" && !is.null(residual_facets)) {
+      residual_facets
+    } else {
+      parse_component_facets(c)
+    }
+    non_obj <- setdiff(raw_facets, object_spec)
+    setdiff(expand_nested_facets(non_obj, nested_info), object_spec)
+  }
+
   d_vc <- d_vc %>%
     mutate(
-      facets_list = purrr::map(component, function(c) {
+      facets_list = purrr::map(.data$component, function(c) {
         if (c == "Residual" && !is.null(residual_facets)) {
           return(residual_facets)
         }
         parse_component_facets(c)
       }),
-      is_object = component %in% object_spec,
-      is_residual = (component == "Residual"),
-      is_interaction = purrr::map_lgl(facets_list, ~ length(.x) > 1),
-      scale_factor = purrr::map_dbl(facets_list, compute_scale_factor_from_facets, n = n_original, object_spec = object_spec),
-      n_facet = purrr::map_dbl(facets_list, function(flist) {
-        if (length(flist) == 1 && flist %in% names(n)) {
-          n[[flist]]
-        } else {
-          1
-        }
-      }),
-      has_additional_agg = purrr::map_lgl(component, function(c) {
+      expanded_facets_list = purrr::map(.data$component, comp_expanded_facets),
+      is_object = .data$component %in% object_spec,
+      is_residual = (.data$component == "Residual"),
+      is_interaction = purrr::map_lgl(.data$facets_list, ~ length(.x) > 1),
+      scale_factor = purrr::map_dbl(
+        .data$facets_list,
+        compute_scale_factor_from_facets,
+        n = n_original,
+        object_spec = object_spec,
+        nested_info = nested_info
+      ),
+      n_facet = purrr::map_dbl(
+        .data$facets_list,
+        compute_scale_factor_from_facets,
+        n = n,
+        object_spec = object_spec,
+        nested_info = nested_info
+      ),
+      has_additional_agg = purrr::map_lgl(.data$expanded_facets_list, function(ef) {
         if (length(additional_agg_facets) == 0) return(FALSE)
-        if (c == "Residual" && !is.null(residual_facets)) {
-          return(any(additional_agg_facets %in% residual_facets))
-        }
-        facets <- parse_component_facets(c)
-        any(facets %in% additional_agg_facets)
+        any(ef %in% additional_agg_facets)
       }),
-      additional_agg_factor = purrr::map_dbl(component, function(c) {
+      additional_agg_factor = purrr::map_dbl(.data$expanded_facets_list, function(ef) {
         if (length(additional_agg_facets) == 0) return(1)
-        if (c == "Residual" && !is.null(residual_facets)) {
-          agg_in_comp <- residual_facets[residual_facets %in% additional_agg_facets]
-        } else {
-          facets <- parse_component_facets(c)
-          agg_in_comp <- facets[facets %in% additional_agg_facets]
-        }
+        agg_in_comp <- ef[ef %in% additional_agg_facets]
         if (length(agg_in_comp) > 0) {
           agg_factor <- 1
           for (f in agg_in_comp) {
@@ -188,22 +202,13 @@ calculate_dstudy_variance <- function(vc, n, object, aggregation = NULL, n_provi
         }
         return(1)
       }),
-      has_agg = purrr::map_lgl(component, function(c) {
+      has_agg = purrr::map_lgl(.data$expanded_facets_list, function(ef) {
         if (is.null(effective_agg_facets) || length(effective_agg_facets) == 0) return(FALSE)
-        if (c == "Residual" && !is.null(residual_facets)) {
-          return(any(effective_agg_facets %in% residual_facets))
-        }
-        facets <- parse_component_facets(c)
-        any(facets %in% effective_agg_facets)
+        any(ef %in% effective_agg_facets)
       }),
-      agg_n = purrr::map_dbl(component, function(c) {
+      agg_n = purrr::map_dbl(.data$expanded_facets_list, function(ef) {
         if (is.null(effective_agg_facets) || length(effective_agg_facets) == 0) return(1)
-        if (c == "Residual" && !is.null(residual_facets)) {
-          agg_in_comp <- residual_facets[residual_facets %in% effective_agg_facets]
-        } else {
-          facets <- parse_component_facets(c)
-          agg_in_comp <- facets[facets %in% effective_agg_facets]
-        }
+        agg_in_comp <- ef[ef %in% effective_agg_facets]
         if (length(agg_in_comp) > 0) {
           agg_factor <- 1
           for (f in agg_in_comp) {
@@ -217,17 +222,17 @@ calculate_dstudy_variance <- function(vc, n, object, aggregation = NULL, n_provi
 
   do_rescaling <- !is.null(aggregation) || (n_provided && length(n) > 0)
 
+  drop_cols <- c("pct", "facets_list", "expanded_facets_list", "is_object", "is_residual", "is_interaction",
+    "scale_factor", "n_facet", "has_additional_agg", "additional_agg_factor",
+    "has_agg", "agg_n", "error", "se", "lower", "upper", "sd", "Rhat", "Bulk_ESS", "Tail_ESS")
+
   if (!do_rescaling) {
     d_vc <- d_vc %>%
       mutate(
         var_unscaled = .data$var,
-        var_scaled = .data$var,
-        pct_unscaled = (.data$var / sum(.data$var, na.rm = TRUE)) * 100,
-        pct_scaled = (.data$var / sum(.data$var, na.rm = TRUE)) * 100
+        var_scaled = .data$var
       ) %>%
-      select(-dplyr::any_of(c("var", "pct", "facets_list", "is_object", "is_residual", "is_interaction",
-        "scale_factor", "n_facet", "has_additional_agg", "additional_agg_factor",
-        "has_agg", "agg_n", "error", "se", "lower", "upper", "sd", "Rhat", "Bulk_ESS", "Tail_ESS")))
+      select(-dplyr::any_of(c("var", drop_cols)))
   } else {
     if (has_aggregation) {
       d_vc <- d_vc %>%
@@ -244,13 +249,9 @@ calculate_dstudy_variance <- function(vc, n, object, aggregation = NULL, n_provi
             n_facet > 1 ~ .data$var / n_facet,
             TRUE ~ .data$var
           ),
-          var_scaled = .data$var,
-          pct_scaled = (.data$var / sum(.data$var, na.rm = TRUE)) * 100,
-          pct_unscaled = (var_unscaled / sum(var_unscaled, na.rm = TRUE)) * 100
+          var_scaled = .data$var
         ) %>%
-        select(-dplyr::any_of(c("pct", "facets_list", "is_object", "is_residual", "is_interaction",
-          "scale_factor", "n_facet", "has_additional_agg", "additional_agg_factor",
-          "has_agg", "agg_n", "error", "se", "lower", "upper", "sd", "Rhat", "Bulk_ESS", "Tail_ESS")))
+        select(-dplyr::any_of(drop_cols))
     } else {
       d_vc <- d_vc %>%
         mutate(
@@ -263,20 +264,29 @@ calculate_dstudy_variance <- function(vc, n, object, aggregation = NULL, n_provi
             n_facet > 1 ~ .data$var / n_facet,
             TRUE ~ .data$var
           ),
-          var_scaled = .data$var,
-          pct_unscaled = (var_unscaled / sum(var_unscaled, na.rm = TRUE)) * 100,
-          pct_scaled = (.data$var / sum(.data$var, na.rm = TRUE)) * 100
+          var_scaled = .data$var
         ) %>%
-        select(-dplyr::any_of(c("pct", "facets_list", "is_object", "is_residual", "is_interaction",
-          "scale_factor", "n_facet", "has_additional_agg", "additional_agg_factor",
-          "has_agg", "agg_n", "error", "se", "lower", "upper", "sd", "Rhat", "Bulk_ESS", "Tail_ESS")))
+        select(-dplyr::any_of(drop_cols))
     }
   }
 
-  # Ensure dim column comes after component for multivariate models
+  # Compute percentages within each dimension for multivariate models so every
+  # dimension sums to 100% rather than pooling across dimensions.
   if ("dim" %in% names(d_vc)) {
     d_vc <- d_vc %>%
-      dplyr::relocate(dim, .after = component)
+      dplyr::group_by(.data$dim) %>%
+      mutate(
+        pct_unscaled = (.data$var_unscaled / sum(.data$var_unscaled, na.rm = TRUE)) * 100,
+        pct_scaled = (.data$var_scaled / sum(.data$var_scaled, na.rm = TRUE)) * 100
+      ) %>%
+      dplyr::ungroup() %>%
+      dplyr::relocate("dim", .after = "component")
+  } else {
+    d_vc <- d_vc %>%
+      mutate(
+        pct_unscaled = (.data$var_unscaled / sum(.data$var_unscaled, na.rm = TRUE)) * 100,
+        pct_scaled = (.data$var_scaled / sum(.data$var_scaled, na.rm = TRUE)) * 100
+      )
   }
 
   d_vc
@@ -285,26 +295,20 @@ calculate_dstudy_variance <- function(vc, n, object, aggregation = NULL, n_provi
 #' Calculate Divided Variance Components
 #'
 #' Divides each variance component by the sample sizes of non-object facets
-#' that appear in that component. This provides an alternative scaling where:
-#' - Object component is NOT scaled (same as standard D-study)
-#' - For non-object components, divides only by n for non-object facets in component
-#' - For Residual, divides by product of all non-object facet sample sizes
-#'
-#' This differs from standard D-study variance scaling in how interactions are handled.
-#' Standard D-study scales interactions by all facets in the component, while this
-#' method scales only by the non-object facets.
+#' (and their nesting ancestors) that appear in that component.
 #'
 #' @param vc Variance components tibble (unscaled, from G-study)
 #' @param n Named list of sample sizes for each facet
 #' @param object Specification for object of measurement
 #' @param residual_is Character string specifying which facets make up the residual
+#' @param nested_info Optional list of nesting relationships
 #' @return Tibble with additional 'var_divided' column
 #'
 #' @keywords internal
-calculate_divided_variance <- function(vc, n, object, residual_is = NULL) {
+calculate_divided_variance <- function(vc, n, object, residual_is = NULL, nested_info = NULL) {
   if (is.null(n) || length(n) == 0) {
     d_vc <- vc %>%
-      mutate(var_divided = var)
+      mutate(var_divided = .data$var)
     return(d_vc)
   }
 
@@ -321,7 +325,7 @@ calculate_divided_variance <- function(vc, n, object, residual_is = NULL) {
 
   d_vc <- vc %>%
     mutate(
-      comp_facets = purrr::map(component, function(c) {
+      comp_facets = purrr::map(.data$component, function(c) {
         if (c == "Residual") {
           if (!is.null(residual_facets)) {
             residual_facets
@@ -332,24 +336,17 @@ calculate_divided_variance <- function(vc, n, object, residual_is = NULL) {
           parse_component_facets(c)
         }
       }),
-      is_object = component %in% object_spec,
-      divisor = purrr::map_dbl(comp_facets, function(facets) {
-        if (length(facets) == 0) return(1)
-
-        facets_to_use <- facets[facets %in% non_object_facets]
-        if (length(facets_to_use) == 0) return(1)
-
-        div <- 1
-        for (f in facets_to_use) {
-          if (f %in% names(n)) {
-            div <- div * n[[f]]
-          }
-        }
-        div
-      }),
-      var_divided = ifelse(is_object, var, var / divisor)
+      is_object = .data$component %in% object_spec,
+      divisor = purrr::map_dbl(
+        .data$comp_facets,
+        compute_scale_factor_from_facets,
+        n = n,
+        object_spec = object_spec,
+        nested_info = nested_info
+      ),
+      var_divided = ifelse(.data$is_object, .data$var, .data$var / .data$divisor)
     ) %>%
-    select(-comp_facets, -is_object, -divisor)
+    select(-dplyr::all_of(c("comp_facets", "is_object", "divisor")))
 
   d_vc
 }
@@ -371,9 +368,14 @@ calculate_divided_variance <- function(vc, n, object, residual_is = NULL) {
 calculate_divided_coefficients <- function(vc_divided, object, error = NULL,
   aggregation = NULL, residual_is = NULL, universe = NULL,
   cut_score = NULL, mu_y = NULL) {
+  # The universe always comes from G-study variances, including interactions
+  # explicitly assigned to the universe. Only error components use divided VCs.
+  if (!("var_unscaled" %in% names(vc_divided))) {
+    vc_divided$var_unscaled <- vc_divided$var
+  }
   vc_for_calc <- vc_divided %>%
-    mutate(var = var_divided) %>%
-    select(-var_divided)
+    mutate(var = .data$var_divided) %>%
+    select(-dplyr::all_of("var_divided"))
 
   calculate_coefficients(vc_for_calc, n = NULL, object, error, aggregation, residual_is, universe, cut_score, mu_y)
 }
@@ -544,8 +546,9 @@ calculate_coefficients <- function(vc, n = NULL, object = NULL, error = NULL,
     phi_cut <- NA_real_
     if (!is.null(cut_score) && !is.null(mu_y)) {
       mu_y_val <- if (is.list(mu_y)) mu_y[[d]] else mu_y
-      if (!is.null(mu_y_val) && !is.na(mu_y_val)) {
-        adjustment <- (mu_y_val - cut_score)^2
+      cut_val <- cut_score_for_dim(cut_score, d)
+      if (!is.null(mu_y_val) && !is.na(mu_y_val) && !is.null(cut_val) && !is.na(cut_val)) {
+        adjustment <- (mu_y_val - cut_val)^2
         phi_cut <- (uni + adjustment) / (uni + sigma2_delta_abs + adjustment)
       }
     }
@@ -623,10 +626,26 @@ classify_error_components <- function(components, universe_spec, error_spec = NU
     }
   }
 
+  # A component belongs to relative error only if it interacts with the object
+  # of measurement; main effects that do not are absolute-error-only. Both
+  # branches below share this rule so an explicit error= spec cannot silently
+  # redefine sigma^2(delta).
+  interacts_with_universe <- function(comp) {
+    if (comp == "Residual" || grepl("^Residual", comp)) {
+      return(TRUE)
+    }
+    any(universe_spec %in% parse_component_facets(comp))
+  }
+
   if (!is.null(error_spec)) {
     is_error_component <- components %in% error_spec
+    # Relative error is the subset of the declared error set that interacts
+    # with the object of measurement. Assigning the whole set to both made
+    # g identical to phi for every call that passed error= (P1-E).
+    is_relative <- is_error_component &
+      vapply(components, interacts_with_universe, logical(1), USE.NAMES = FALSE)
     return(list(
-      is_relative_error = is_error_component,
+      is_relative_error = is_relative,
       is_absolute_error = is_error_component,
       error_spec_used = TRUE
     ))
@@ -643,15 +662,7 @@ classify_error_components <- function(components, universe_spec, error_spec = NU
     }
 
     is_absolute_error[i] <- TRUE
-
-    if (comp == "Residual" || grepl("^Residual", comp)) {
-      is_relative_error[i] <- TRUE
-    } else {
-      comp_facets <- parse_component_facets(comp)
-      if (any(universe_spec %in% comp_facets)) {
-        is_relative_error[i] <- TRUE
-      }
-    }
+    is_relative_error[i] <- interacts_with_universe(comp)
   }
 
   list(

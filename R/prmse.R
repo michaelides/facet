@@ -12,7 +12,7 @@
 #' This function is experimental. Testing has been limited, and results
 #' should be verified before being cited in published work.
 #'
-#' @param dstudy_obj A dstudy object from \code{\link{dstudy()}}
+#' @param dstudy_obj A dstudy object from [dstudy()]
 #' @param include_composite Logical. If TRUE, adds a Composite row with summary
 #' metrics. Default FALSE. The Composite row shows composite reliability (G/Phi)
 #' in prmse_s_rel/abs columns, with prmse_c_rel/abs and var_rel/abs set to 1.0
@@ -28,11 +28,13 @@
 #' for credible intervals (brms estimator only). Default is \code{c(0.025, 0.975)} for 95% CI.
 #' @param weights Numeric vector of weights for computing composite coefficients.
 #' Length must match the number of dimensions. Default NULL uses weights from dstudy.
-#' When alternative weights are provided, all calculations are performed using
-#' posterior draws to properly propagate uncertainty.
+#' Alternative weights use posterior draws for brms and deterministic point
+#' estimates for ANOVA. No pseudo-posterior is generated for frequentist estimates.
 #' @param optimize Character string specifying optimization method. One of:
 #' \describe{
-#' \item{"composite"}{Maximize composite reliability via generalized eigenvalue}
+#' \item{"composite"}{Maximize matrix-based composite reliability with nonnegative
+#' weights summing to one, including boundary solutions. Mixed-sign unconstrained
+#' solutions use an exact active-support search, limited to 10 dimensions.}
 #' \item{"subscale"}{Maximize VAR for subscales (per-subscale and minimax)}
 #' \item{"tuning"}{Grid search guided by VAR diagnostics}
 #' }
@@ -170,10 +172,12 @@
 #'
 #' \deqn{\text{PRMSE}_{MV} = \frac{\mathrm{tr}(\Sigma_\tau \Sigma_{\text{obs}}^{-1} \Sigma_\tau)}{\mathrm{tr}(\Sigma_\tau)}}
 #'
-#' This trace equals the matrix analog of a squared canonical correlation and
-#' always satisfies \eqn{\text{PRMSE}_{MV} \geq \text{PRMSE}_P[d]} for any
-#' dimension \eqn{d} (by Cauchy-Schwarz on the Cholesky factor of
-#' \eqn{\Sigma_{\text{obs}}^{-1/2}\Sigma_\tau}).
+#' This trace is the universe-score-variance-weighted average of the
+#' dimension-level \code{prmse_p} values:
+#' \eqn{\text{PRMSE}_{MV} = \sum_d \Sigma_{\tau,dd} \text{PRMSE}_P[d] / \sum_d \Sigma_{\tau,dd}},
+#' so it always lies between \eqn{\min_d \text{PRMSE}_P[d]} and
+#' \eqn{\max_d \text{PRMSE}_P[d]} (and satisfies
+#' \eqn{\text{PRMSE}_{MV} \ge \sum_d \Sigma_{\tau,dd} \text{PRMSE}_S[d] / \sum_d \Sigma_{\tau,dd}}).
 #'
 #' **Relationship to PRMSE_S:** When dimensions are uncorrelated (all off-diagonal
 #' covariances = 0), the matrices become diagonal and PRMSE_P simplifies to PRMSE_S.
@@ -304,6 +308,13 @@ prmse <- function(dstudy_obj,
   if (!inherits(dstudy_obj, "dstudy")) {
     stop("'dstudy_obj' must be a dstudy object", call. = FALSE)
   }
+  if (isTRUE(dstudy_obj$is_sweep) && isTRUE(dstudy_obj$n_per_dim$is_sweep)) {
+    stop(
+      "PRMSE and weight optimization are not defined for independent per-dimension sweeps. ",
+      "Supply a single design per dimension instead.",
+      call. = FALSE
+    )
+  }
 
   warning(
     "This is an experimental function. Testing has been limited.\n",
@@ -313,6 +324,11 @@ prmse <- function(dstudy_obj,
 
   if (!is.null(ci)) {
     ci <- match.arg(ci, c("prmse", "var"), several.ok = TRUE)
+    if (!identical(dstudy_obj$gstudy$estimator, "brms")) {
+      warning("Credible intervals are only available for brms estimator; returning point estimates.",
+        call. = FALSE)
+      ci <- NULL
+    }
   }
 
   if (length(probs) != 2 || probs[1] >= probs[2]) {
@@ -406,17 +422,27 @@ prmse <- function(dstudy_obj,
       stop("No VAR results available. VAR is only computed for multivariate models.", call. = FALSE)
     }
     coef_df <- dstudy_obj$coefficients
+    if ("estimate" %in% names(coef_df) && any(coef_df$estimate == "scaled")) {
+      coef_df <- coef_df[coef_df$estimate == "scaled", , drop = FALSE]
+    }
     dims <- unique(coef_df$dim)
     dims <- dims[dims != "Composite"]
     w <- dstudy_obj$weights
     if (is.null(w) || length(w) != length(dims)) {
-      w <- rep(1, length(dims))
+      w <- rep(1 / length(dims), length(dims))
     }
     names(w) <- dims
-    return(recalculate_var_with_weights(dstudy_obj, w, dims, ci, probs, n = NULL))
+    return(recalculate_var_with_weights(
+      dstudy_obj, w, dims, ci, probs, n = NULL,
+      include_composite = include_composite,
+      include_profile = include_profile
+    ))
   }
 
   coef_df <- dstudy_obj$coefficients
+  if ("estimate" %in% names(coef_df) && any(coef_df$estimate == "scaled")) {
+    coef_df <- coef_df[coef_df$estimate == "scaled", , drop = FALSE]
+  }
   dims <- unique(coef_df$dim)
   dims <- dims[dims != "Composite"]
   n_dims <- length(dims)
@@ -430,11 +456,20 @@ prmse <- function(dstudy_obj,
   }
 
   if (!is.null(weights)) {
-    if (length(weights) != n_dims) {
+    if (!is.numeric(weights) || length(weights) != n_dims) {
       stop("weights must have length ", n_dims, " (number of dimensions), got ", length(weights), call. = FALSE)
     }
-    names(weights) <- dims
-    return(recalculate_var_with_weights(dstudy_obj, weights, dims, ci, probs, n = NULL))
+    if (!is.null(names(weights)) && all(dims %in% names(weights))) {
+      weights <- weights[dims]
+    } else {
+      names(weights) <- dims
+    }
+    return(recalculate_var_with_weights(
+      dstudy_obj, weights, dims, ci, probs,
+      n = NULL,
+      include_composite = include_composite,
+      include_profile = include_profile
+    ))
   }
 
   var <- dstudy_obj$var
@@ -451,13 +486,13 @@ prmse <- function(dstudy_obj,
         return(df)
       }
       if (is.matrix(draws)) {
-        df[[name]] <- colMeans(draws, na.rm = TRUE)
-        df[[paste0(name, "_LL")]] <- apply(draws, 2, quantile, probs = probs[1], na.rm = TRUE)
-        df[[paste0(name, "_UL")]] <- apply(draws, 2, quantile, probs = probs[2], na.rm = TRUE)
+        df[[name]] <- unname(colMeans(draws, na.rm = TRUE))
+        df[[paste0(name, "_LL")]] <- unname(apply(draws, 2, quantile, probs = probs[1], na.rm = TRUE))
+        df[[paste0(name, "_UL")]] <- unname(apply(draws, 2, quantile, probs = probs[2], na.rm = TRUE))
       } else {
-        df[[name]] <- rep(mean(draws, na.rm = TRUE), nrow(df))
-        df[[paste0(name, "_LL")]] <- rep(quantile(draws, probs = probs[1], na.rm = TRUE), nrow(df))
-        df[[paste0(name, "_UL")]] <- rep(quantile(draws, probs = probs[2], na.rm = TRUE), nrow(df))
+        df[[name]] <- rep(unname(mean(draws, na.rm = TRUE)), nrow(df))
+        df[[paste0(name, "_LL")]] <- rep(unname(quantile(draws, probs = probs[1], na.rm = TRUE)), nrow(df))
+        df[[paste0(name, "_UL")]] <- rep(unname(quantile(draws, probs = probs[2], na.rm = TRUE)), nrow(df))
       }
       df
     }
@@ -527,7 +562,7 @@ prmse <- function(dstudy_obj,
       if (needs_draws_ci) {
         w <- dstudy_obj$weights
         if (is.null(w) || length(w) != n_dims) {
-          w <- rep(1, n_dims)
+          w <- rep(1 / n_dims, n_dims)
         }
         names(w) <- dims
         draws_ci <- recalculate_var_with_weights(
@@ -631,8 +666,13 @@ prmse <- function(dstudy_obj,
       )
     }
 
-    attr(res, "prmse_mv_rel") <- c(mean = NA_real_, LL = NA_real_, UL = NA_real_)
-    attr(res, "prmse_mv_abs") <- c(mean = NA_real_, LL = NA_real_, UL = NA_real_)
+    mv_rel_pt <- attr(var, "prmse_mv_rel")
+    mv_abs_pt <- attr(var, "prmse_mv_abs")
+    mv_rel_val <- if (is.numeric(mv_rel_pt) && length(mv_rel_pt) == 1) unname(mv_rel_pt) else NA_real_
+    mv_abs_val <- if (is.numeric(mv_abs_pt) && length(mv_abs_pt) == 1) unname(mv_abs_pt) else NA_real_
+
+    attr(res, "prmse_mv_rel") <- c(mean = mv_rel_val, LL = NA_real_, UL = NA_real_)
+    attr(res, "prmse_mv_abs") <- c(mean = mv_abs_val, LL = NA_real_, UL = NA_real_)
 
     if (include_composite) {
       comp_row <- coef_df[coef_df$dim == "Composite", ]
@@ -645,8 +685,8 @@ prmse <- function(dstudy_obj,
       comp_cols$prmse_c_rel <- 1.0
       comp_cols$prmse_c_abs <- 1.0
       if (include_profile) {
-        comp_cols$prmse_p_rel <- NA_real_
-        comp_cols$prmse_p_abs <- NA_real_
+        comp_cols$prmse_p_rel <- mv_rel_val
+        comp_cols$prmse_p_abs <- mv_abs_val
       }
       comp_cols$var_rel <- 1.0
       comp_cols$var_abs <- 1.0
@@ -744,16 +784,16 @@ compute_var_haberman_draws <- function(
     # 1. Global Profile Reliability (Trace Formula)
     # PRMSE_MV = tr(Sigma_tau * Sigma_obs^-1 * Sigma_tau) / tr(Sigma_tau)
 
-    # Pre-calculate common matrix products
-    S_rel_inv <- tryCatch(solve(Sigma_rel), error = function(e) matrix(0, k, k))
-    S_abs_inv <- tryCatch(solve(Sigma_abs), error = function(e) matrix(0, k, k))
+    # Pre-calculate common matrix products (return NA on singular matrices rather than 0)
+    S_rel_inv <- tryCatch(solve(Sigma_rel), error = function(e) NULL)
+    S_abs_inv <- tryCatch(solve(Sigma_abs), error = function(e) NULL)
 
-    T_S_rel_T <- Sigma_tau %*% S_rel_inv %*% Sigma_tau
-    T_S_abs_T <- Sigma_tau %*% S_abs_inv %*% Sigma_tau
+    T_S_rel_T <- if (!is.null(S_rel_inv)) Sigma_tau %*% S_rel_inv %*% Sigma_tau else NULL
+    T_S_abs_T <- if (!is.null(S_abs_inv)) Sigma_tau %*% S_abs_inv %*% Sigma_tau else NULL
 
     tr_tau <- sum(diag(Sigma_tau))
-    prmse_mv_rel[i] <- if (tr_tau > 0) sum(diag(T_S_rel_T)) / tr_tau else NA_real_
-    prmse_mv_abs[i] <- if (tr_tau > 0) sum(diag(T_S_abs_T)) / tr_tau else NA_real_
+    prmse_mv_rel[i] <- if (!is.null(T_S_rel_T) && tr_tau > 0) sum(diag(T_S_rel_T)) / tr_tau else NA_real_
+    prmse_mv_abs[i] <- if (!is.null(T_S_abs_T) && tr_tau > 0) sum(diag(T_S_abs_T)) / tr_tau else NA_real_
 
     # 2. Composite prediction (for current weights)
     var_C_rel <- as.numeric(t(w) %*% Sigma_rel %*% w)
@@ -786,8 +826,8 @@ compute_var_haberman_draws <- function(
 
       # 5. Profile-based metrics (PRMSE_P = Diagonal Slice)
       # PRMSE_P_i = [T Sigma_obs^-1 T]_ii / [T]_ii
-      prmse_p_rel <- if (var_tau_d > 0) T_S_rel_T[d_idx, d_idx] / var_tau_d else NA_real_
-      prmse_p_abs <- if (var_tau_d > 0) T_S_abs_T[d_idx, d_idx] / var_tau_d else NA_real_
+      prmse_p_rel <- if (!is.null(T_S_rel_T) && var_tau_d > 0) T_S_rel_T[d_idx, d_idx] / var_tau_d else NA_real_
+      prmse_p_abs <- if (!is.null(T_S_abs_T) && var_tau_d > 0) T_S_abs_T[d_idx, d_idx] / var_tau_d else NA_real_
 
       prmse_p_rel_draws[i, d_idx] <- pmin(1, pmax(0, prmse_p_rel))
       prmse_p_abs_draws[i, d_idx] <- pmin(1, pmax(0, prmse_p_abs))

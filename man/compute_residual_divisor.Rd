@@ -4,7 +4,7 @@
 \alias{compute_residual_divisor}
 \title{Compute Residual Divisor Excluding the Object of Measurement}
 \usage{
-compute_residual_divisor(residual_is, n, object_spec)
+compute_residual_divisor(residual_is, n, object_spec, nested_info = NULL)
 }
 \arguments{
 \item{residual_is}{Character string specifying residual composition
@@ -14,21 +14,17 @@ compute_residual_divisor(residual_is, n, object_spec)
 \item{n}{Named list of sample sizes for each facet.}
 
 \item{object_spec}{Character vector of object component names.}
+
+\item{nested_info}{Optional list of nesting relationships from
+\code{sample_size_info$nested}.}
 }
 \value{
-Numeric divisor (product of \code{n} for non-object facets in the residual).
+Numeric divisor (product of \code{n} for non-object facets and their
+nesting ancestors in the residual).
 }
 \description{
 Calculates the divisor for the residual variance component when scaling
-for a D-study, excluding the object of measurement from the divisor.
-This implements the generalizability-theory rule that the object of
-measurement is NOT averaged over when rescaling the residual.
-}
-\details{
-The residual is decomposed into its constituent facets (e.g.,
-\code{"Person:Rater"} → \code{c("Person", "Rater")}). The divisor is the product
-of \code{n[[f]]} for facets that are NOT the object of measurement. For
-example, with \code{residual_is = "Person:Rater"}, \code{object = "Person"}, and
-\code{n = list(Rater = 4)}, the divisor is \code{4} (Rater only; Person excluded).
+for a D-study, excluding the object of measurement from the divisor and
+expanding nested non-object facets to include their nesting ancestors.
 }
 \keyword{internal}

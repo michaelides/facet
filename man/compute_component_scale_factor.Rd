@@ -9,7 +9,8 @@ compute_component_scale_factor(
   n,
   object_spec,
   n_provided,
-  residual_is = NULL
+  residual_is = NULL,
+  nested_info = NULL
 )
 }
 \arguments{
@@ -23,6 +24,8 @@ compute_component_scale_factor(
 
 \item{residual_is}{Character string specifying residual composition
 (e.g., "Person:Rater"). Used only when \code{comp == "Residual"}.}
+
+\item{nested_info}{Optional list of nesting relationships.}
 }
 \value{
 The scale factor for this component.

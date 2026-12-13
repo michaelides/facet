@@ -14,7 +14,14 @@ compute_var_for_weights(weights, dstudy_obj, type = "rel")
 \item{type}{"rel" for var_rel or "abs" for var_abs}
 }
 \value{
-Named vector of VAR values for each subscale
+Named vector of VAR values, one entry per subscale (dimension).
+The "Composite" row returned by \code{recalculate_var_with_weights()} is
+\strong{excluded}: the composite's VAR is the composite predicted from itself,
+so it is fixed at 1 by definition and carries no information about the
+weights. Leaving it in pins objectives such as \code{min(VAR)} at 1 and makes
+viability tests (\code{all(VAR > 1)}) unsatisfiable. Selection is by dimension
+name rather than by dropping the literal "Composite", so a user dimension
+named "Composite" is not silently discarded.
 }
 \description{
 Computes the Value Added Ratio for all subscales given a weight vector.

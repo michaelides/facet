@@ -17,7 +17,9 @@ solve_generalized_eigenvalue(Sigma_tau, Sigma_total, dimensions)
 List with optimal weights, eigenvalue, and explained variance
 }
 \description{
-Finds optimal weights that maximize composite reliability by solving
-the generalized eigenvalue problem: Sigma_tau * w = lambda * Sigma_total * w
+Maximizes composite reliability with nonnegative weights summing to one.
+A same-sign leading generalized eigenvector is feasible directly. Otherwise
+all active supports are searched (up to 10 dimensions), including boundary
+solutions; mixed-sign eigenvectors are never converted with elementwise abs().
 }
 \keyword{internal}

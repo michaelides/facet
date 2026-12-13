@@ -18,7 +18,9 @@ calculate_composite_variance_draws(
 
 \item{weights}{Named numeric vector of weights (names = dimensions)}
 
-\item{scale_factor}{Factor to scale variances and covariances (for D-study scaling)}
+\item{scale_factor}{Divisor for D-study variances. May be a scalar, a vector
+named by dimension, or a list of such divisors named by component.
+Cross-dimension covariances use the geometric mean of the two divisors.}
 }
 \value{
 Named list (by component) of posterior draws for composite variance

@@ -7,14 +7,14 @@
 generate_correlated_effects(n, cor_matrix, sds)
 }
 \arguments{
-\item{n}{Number of observations}
+\item{n}{Number of observations.}
 
-\item{cor_matrix}{Correlation matrix}
+\item{cor_matrix}{Correlation matrix.}
 
-\item{sds}{Standard deviations (vector of length ncol(cor_matrix))}
+\item{sds}{Standard deviations, allowing zero-variance effects.}
 }
 \value{
-Matrix of correlated effects (n x ncol(cor_matrix))
+Matrix of correlated effects (n x ncol(cor_matrix)).
 }
 \description{
 Generate Correlated Effects Using Cholesky Decomposition

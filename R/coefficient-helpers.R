@@ -86,29 +86,75 @@ parse_specification <- function(x) {
        call. = FALSE)
 }
 
+#' Expand Facets with Nesting Ancestors
+#'
+#' Recursively adds nesting ancestor facets for every facet in `facets`
+#' according to `nested_info` (from `sample_size_info$nested`). Used when
+#' computing D-study divisors on non-object facets so that a nested facet
+#' (e.g., `Rater` nested in `Task`, where `n$Rater` is raters per task) scales
+#' by `n_Rater * n_Task`.
+#'
+#' @param facets Character vector of facet names.
+#' @param nested_info Optional list of nesting relationships (each element a
+#'   list with `nested_facet` and `nesting_facet`).
+#' @return Character vector of unique facets including all nesting ancestors.
+#' @keywords internal
+expand_nested_facets <- function(facets, nested_info = NULL) {
+  if (length(facets) == 0 || is.null(nested_info) || length(nested_info) == 0) {
+    return(facets)
+  }
+
+  parent_map <- list()
+  for (rel in nested_info) {
+    child <- rel$nested_facet
+    parent <- rel$nesting_facet
+    if (!is.null(child) && !is.null(parent) && nzchar(child) && nzchar(parent) && child != parent) {
+      parent_map[[child]] <- unique(c(parent_map[[child]], parent))
+    }
+  }
+
+  if (length(parent_map) == 0) {
+    return(facets)
+  }
+
+  expanded <- unique(facets)
+  frontier <- expanded
+  while (length(frontier) > 0) {
+    next_frontier <- character(0)
+    for (f in frontier) {
+      parents <- parent_map[[f]]
+      if (length(parents) > 0) {
+        new_parents <- setdiff(parents, expanded)
+        if (length(new_parents) > 0) {
+          expanded <- c(expanded, new_parents)
+          next_frontier <- c(next_frontier, new_parents)
+        }
+      }
+    }
+    frontier <- next_frontier
+  }
+
+  expanded
+}
+
 #' Compute Residual Divisor Excluding the Object of Measurement
 #'
 #' Calculates the divisor for the residual variance component when scaling
-#' for a D-study, excluding the object of measurement from the divisor.
-#' This implements the generalizability-theory rule that the object of
-#' measurement is NOT averaged over when rescaling the residual.
+#' for a D-study, excluding the object of measurement from the divisor and
+#' expanding nested non-object facets to include their nesting ancestors.
 #'
 #' @param residual_is Character string specifying residual composition
 #'   (e.g., "Person:Rater"). If NULL or empty, all facets in `n` are used
 #'   (excluding object).
 #' @param n Named list of sample sizes for each facet.
 #' @param object_spec Character vector of object component names.
-#' @return Numeric divisor (product of `n` for non-object facets in the residual).
-#'
-#' @details
-#' The residual is decomposed into its constituent facets (e.g.,
-#' `"Person:Rater"` → `c("Person", "Rater")`). The divisor is the product
-#' of `n[[f]]` for facets that are NOT the object of measurement. For
-#' example, with `residual_is = "Person:Rater"`, `object = "Person"`, and
-#' `n = list(Rater = 4)`, the divisor is `4` (Rater only; Person excluded).
+#' @param nested_info Optional list of nesting relationships from
+#'   `sample_size_info$nested`.
+#' @return Numeric divisor (product of `n` for non-object facets and their
+#'   nesting ancestors in the residual).
 #'
 #' @keywords internal
-compute_residual_divisor <- function(residual_is, n, object_spec) {
+compute_residual_divisor <- function(residual_is, n, object_spec, nested_info = NULL) {
   if (is.null(n) || length(n) == 0) {
     return(1)
   }
@@ -119,16 +165,12 @@ compute_residual_divisor <- function(residual_is, n, object_spec) {
     residual_facets <- names(n)
   }
 
-  non_object_facets <- setdiff(residual_facets, object_spec)
-
-  divisor <- 1
-  for (f in non_object_facets) {
-    if (f %in% names(n)) {
-      divisor <- divisor * n[[f]]
-    }
-  }
-
-  divisor
+  compute_scale_factor_from_facets(
+    residual_facets,
+    n = n,
+    object_spec = object_spec,
+    nested_info = nested_info
+  )
 }
 
 #' Resolve Covariance Draws for a Dimension Pair

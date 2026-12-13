@@ -60,7 +60,8 @@ summary(g)
 A D-study computes reliability coefficients for specific measurement designs:
 
 ```r
-# Conduct a D-study with 5 tasks and 2 raters
+# Conduct a D-study with 5 tasks and 2 raters per task (10 raters total,
+# since Rater is nested within Task; nested facet n is per nesting unit)
 d <- dstudy(g, n = list(Task = 5, Rater = 2))
 
 # View Generalizability (G) and Dependability (D) coefficients

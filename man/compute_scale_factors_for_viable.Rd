@@ -9,7 +9,12 @@ compute_scale_factors_for_viable(
   n,
   universe_spec,
   object_spec,
-  residual_is = NULL
+  residual_is = NULL,
+  aggregation = NULL,
+  facet_n = NULL,
+  dimensions = NULL,
+  n_per_dim = NULL,
+  nested_info = NULL
 )
 }
 \arguments{
@@ -23,6 +28,14 @@ compute_scale_factors_for_viable(
 
 \item{residual_is}{Character string specifying residual composition
 (e.g., "Person:Rater"). Used only when \code{comp == "Residual"}.}
+
+\item{aggregation}{Optional aggregation facets.}
+
+\item{facet_n}{G-study facet sizes used for omitted aggregation sizes.}
+
+\item{dimensions}{Optional dimension names for dimension-specific divisors.}
+
+\item{n_per_dim}{Optional resolved dimension-specific sample sizes.}
 }
 \description{
 Computes scale factors for multiple variance components.

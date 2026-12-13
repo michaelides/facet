@@ -33,4 +33,14 @@ names (e.g. "Rater:Task") to user-supplied component names
 \description{
 Compute Variance Components from ANOVA Results
 }
+\details{
+Variance components are estimated via Henderson's Method I
+(ANOVA method of moments). The system of Expected Mean Square equations
+is solved bottom-up: residual first, then higher-order interactions, then
+main effects. Each subsequent variance component is computed by
+substituting the already-estimated lower-order components into its EMS
+equation. This reproduces Brennan (2001, ch. 2) AOM for nested designs
+such as the \code{brennan} p x t x (r:t) example, giving Task = 0.3252 and
+Rater:Task = 0.6476 (matching Brennan's published values to 4 d.p.).
+}
 \keyword{internal}

@@ -26,8 +26,12 @@ validate_dstudy_inputs <- function(gstudy_obj, weights = NULL) {
   if (is_multivariate) {
     dimensions <- gstudy_obj$dimensions
     if (is.null(weights)) {
-      weights <- rep(1, length(dimensions))
+      weights <- rep(1 / length(dimensions), length(dimensions))
+      names(weights) <- dimensions
     } else {
+      if (!is.numeric(weights) || any(!is.finite(weights))) {
+        stop("weights must be a finite numeric vector", call. = FALSE)
+      }
       if (length(weights) != length(dimensions)) {
         stop(
           "weights must have length ", length(dimensions),
@@ -35,8 +39,19 @@ validate_dstudy_inputs <- function(gstudy_obj, weights = NULL) {
           call. = FALSE
         )
       }
+      if (!is.null(names(weights))) {
+        if (!setequal(names(weights), dimensions)) {
+          stop(
+            "Named 'weights' must match dimension names: ",
+            paste(dimensions, collapse = ", "),
+            call. = FALSE
+          )
+        }
+        weights <- weights[dimensions]
+      } else {
+        names(weights) <- dimensions
+      }
     }
-    names(weights) <- dimensions
   } else {
     weights <- NULL
   }
@@ -102,22 +117,180 @@ resolve_estimation_method <- function(gstudy_obj, estimation = NULL) {
   )
 }
 
+#' Resolve Cut Scores for Univariate, Multivariate, and Composite Phi(lambda)
+#'
+#' Normalizes scalar or named-vector `cut_score` specifications across
+#' dimensions and composites:
+#' - Univariate: single numeric value.
+#' - Multivariate scalar: applied to every dimension; composite cut score is
+#'   `sum(weights * lambda_d)` for nonnegative weights (emitting an informative
+#'   message when `sum(weights) != 1`).
+#' - Multivariate named vector: names may include dimension names and optional
+#'   `"Composite"`. Explicit `"Composite"` overrides the weighted combination.
+#' - Negative weights (e.g., difference scores) without an explicit `"Composite"`
+#'   entry warn and yield `NA_real_` for composite `phi_cut`.
+#'
+#' @param cut_score Optional numeric scalar or vector (optionally named).
+#' @param dimensions Optional character vector of dimension names.
+#' @param weights Optional named numeric vector of composite weights.
+#' @param emit_messages Logical; whether to emit informational messages /
+#'   warnings (set `TRUE` once at the top of `dstudy()`).
+#' @return `NULL` if `cut_score` is `NULL`, else a resolved list with elements
+#'   `.resolved = TRUE`, `per_dim`, `composite`, and `raw`.
+#' @keywords internal
+resolve_cut_scores <- function(cut_score, dimensions = NULL, weights = NULL, emit_messages = TRUE) {
+  if (is.null(cut_score)) {
+    return(NULL)
+  }
+  if (is.list(cut_score) && isTRUE(cut_score$.resolved)) {
+    return(cut_score)
+  }
+  if (!is.numeric(cut_score) || length(cut_score) == 0 || any(is.nan(cut_score))) {
+    stop("'cut_score' must be a numeric value or vector", call. = FALSE)
+  }
+
+  is_mv <- !is.null(dimensions) && length(dimensions) > 1
+  if (!is_mv) {
+    if (length(cut_score) != 1 || is.na(cut_score) || !is.finite(cut_score)) {
+      stop("'cut_score' must be a single finite numeric value for univariate D-studies", call. = FALSE)
+    }
+    dim_label <- if (!is.null(dimensions) && length(dimensions) == 1) dimensions else "response"
+    val <- as.numeric(cut_score)
+    return(list(
+      .resolved = TRUE,
+      per_dim = stats::setNames(val, dim_label),
+      composite = val,
+      raw = cut_score
+    ))
+  }
+
+  k <- length(dimensions)
+  cs_names <- names(cut_score)
+  has_names <- !is.null(cs_names) && any(nzchar(cs_names))
+  has_explicit_comp <- FALSE
+  comp_cut <- NA_real_
+
+  if (has_names) {
+    allowed <- c(dimensions, "Composite")
+    unknown <- setdiff(cs_names, allowed)
+    if (length(unknown) > 0) {
+      stop(
+        "Unknown name(s) in 'cut_score': ", paste(unknown, collapse = ", "),
+        ". Allowed names: ", paste(allowed, collapse = ", "),
+        call. = FALSE
+      )
+    }
+    per_dim <- stats::setNames(rep(NA_real_, k), dimensions)
+    for (d in intersect(dimensions, cs_names)) {
+      per_dim[[d]] <- as.numeric(cut_score[[d]])
+    }
+    if ("Composite" %in% cs_names && !is.na(cut_score[["Composite"]])) {
+      has_explicit_comp <- TRUE
+      comp_cut <- as.numeric(cut_score[["Composite"]])
+    }
+  } else if (length(cut_score) == 1) {
+    val <- as.numeric(cut_score)
+    per_dim <- stats::setNames(rep(val, k), dimensions)
+  } else if (length(cut_score) == k) {
+    per_dim <- stats::setNames(as.numeric(cut_score), dimensions)
+  } else {
+    stop(
+      "'cut_score' must be a single numeric value, a numeric vector of length ", k,
+      ", or a named numeric vector with dimension names (and optional 'Composite')",
+      call. = FALSE
+    )
+  }
+
+  if (!has_explicit_comp && !is.null(weights) && all(!is.na(per_dim))) {
+    w <- if (!is.null(names(weights)) && all(dimensions %in% names(weights))) {
+      weights[dimensions]
+    } else {
+      weights
+    }
+    if (any(w < 0)) {
+      if (emit_messages) {
+        warning(
+          "Composite 'phi_cut' is not derived automatically when weights include negative values ",
+          "(e.g., difference scores) and no explicit 'Composite' cut score is supplied. ",
+          "Provide cut_score = c(..., Composite = <value>) to compute composite phi_cut.",
+          call. = FALSE
+        )
+      }
+      comp_cut <- NA_real_
+    } else {
+      comp_cut <- sum(w * per_dim)
+      if (emit_messages && !has_names && length(cut_score) == 1 && abs(sum(w) - 1) > 1e-8) {
+        message(
+          "Scaling scalar cut_score (", format(cut_score, digits = 4),
+          ") for the composite by sum(weights) = ", format(sum(w), digits = 4),
+          " to ", format(comp_cut, digits = 4),
+          ". Supply cut_score = c(..., Composite = <value>) to set a composite cut score directly."
+        )
+      }
+    }
+  }
+
+  list(
+    .resolved = TRUE,
+    per_dim = per_dim,
+    composite = comp_cut,
+    raw = cut_score
+  )
+}
+
+cut_score_for_dim <- function(cut_score, dim_name) {
+  if (is.null(cut_score)) {
+    return(NULL)
+  }
+  if (is.list(cut_score) && isTRUE(cut_score$.resolved)) {
+    if (!is.null(dim_name) && dim_name %in% names(cut_score$per_dim)) {
+      return(unname(cut_score$per_dim[[dim_name]]))
+    }
+    if (length(cut_score$per_dim) == 1) {
+      return(unname(cut_score$per_dim[[1]]))
+    }
+    return(NA_real_)
+  }
+  if (!is.null(names(cut_score)) && !is.null(dim_name)) {
+    if (dim_name %in% names(cut_score)) {
+      return(unname(as.numeric(cut_score[[dim_name]])))
+    }
+    return(NA_real_)
+  }
+  if (length(cut_score) == 1) {
+    return(unname(as.numeric(cut_score)))
+  }
+  NA_real_
+}
+
+cut_score_for_composite <- function(cut_score, dimensions, weights) {
+  if (is.null(cut_score)) {
+    return(NULL)
+  }
+  resolved <- resolve_cut_scores(cut_score, dimensions = dimensions, weights = weights, emit_messages = FALSE)
+  resolved$composite
+}
+
 #' Validate Cut Score and Credible Interval Parameters
 #'
-#' Extracts grand mean if cut_score provided, validates ci parameter
-#' against estimator, validates probs, and warns if phi-cut CI requested
-#' without cut_score.
+#' Extracts grand mean if cut_score provided, resolves scalar or named-vector
+#' cut scores, validates ci parameter against estimator, validates probs, and
+#' warns if phi-cut CI requested without cut_score.
 #'
 #' @param gstudy_obj A gstudy or mgstudy object
-#' @param cut_score Optional cutoff score
+#' @param cut_score Optional cutoff score(s)
 #' @param ci Credible interval specification
 #' @param probs Probability levels for credible intervals
-#' @return A list with mu_y, ci (possibly modified), probs
+#' @param weights Optional composite weights
+#' @return A list with mu_y, ci (possibly modified), probs, cut_score_resolved
 #' @keywords internal
 validate_cut_score_ci <- function(gstudy_obj, cut_score = NULL, ci = NULL,
-  probs = c(0.025, 0.975)) {
+  probs = c(0.025, 0.975), weights = NULL) {
   mu_y <- NULL
+  cut_score_resolved <- NULL
   if (!is.null(cut_score)) {
+    dims <- if (inherits(gstudy_obj, "mgstudy")) gstudy_obj$dimensions else NULL
+    cut_score_resolved <- resolve_cut_scores(cut_score, dimensions = dims, weights = weights, emit_messages = TRUE)
     mu_y <- extract_grand_mean(gstudy_obj)
   }
 
@@ -161,7 +334,8 @@ validate_cut_score_ci <- function(gstudy_obj, cut_score = NULL, ci = NULL,
   list(
     mu_y = mu_y,
     ci = ci,
-    probs = probs
+    probs = probs,
+    cut_score_resolved = cut_score_resolved
   )
 }
 
@@ -293,6 +467,18 @@ resolve_dstudy_sample_sizes <- function(gstudy_obj, n = list(),
     n_per_dim <- expand_n_per_dim(n_tibble, sweep = TRUE)
     n_provided <- TRUE
     n <- extract_sample_sizes(gstudy_obj)
+    if (n_per_dim$is_sweep) {
+      # Retain G-study defaults only for facets the user did not specify in a
+      # dimension. Requested sweep values must remain keyed by dimension.
+      for (facet in names(n)) {
+        if (!(facet %in% names(n_per_dim$grid))) {
+          n_per_dim$grid[[facet]] <- n[[facet]]
+        } else {
+          missing <- is.na(n_per_dim$grid[[facet]])
+          n_per_dim$grid[[facet]][missing] <- n[[facet]]
+        }
+      }
+    }
   } else if (is.list(n) && needs_per_dim_n) {
     n_tibble <- create_n_tibble_from_list(n, gstudy_obj$dimensions)
     if (!is.null(n_tibble)) {
@@ -347,20 +533,16 @@ resolve_dim_n <- function(dim_name, n_per_dim, n_global) {
   n_dim <- n_global
 
   if (is.data.frame(dim_n_raw)) {
-    for (i in seq_len(nrow(dim_n_raw))) {
-      f <- dim_n_raw$facet[i]
-      if (f %in% names(n_dim)) {
-        n_dim[[f]] <- dim_n_raw$n[i]
-      }
+    for (idx in seq_len(nrow(dim_n_raw))) {
+      f <- dim_n_raw$facet[idx]
+      n_dim[[f]] <- dim_n_raw$n[idx]
     }
   } else {
     if (!is.null(dim_n_raw$facet_n)) {
       dim_n_raw <- dim_n_raw$facet_n
     }
     for (facet in names(dim_n_raw)) {
-      if (facet %in% names(n_dim)) {
-        n_dim[[facet]] <- dim_n_raw[[facet]]
-      }
+      n_dim[[facet]] <- dim_n_raw[[facet]]
     }
   }
 
@@ -429,10 +611,16 @@ apply_per_dim <- function(vc, n, n_per_dim, n_tibble, fn, ...) {
 #' @keywords internal
 process_residual_and_error <- function(gstudy_obj, error = NULL,
   aggregation = NULL, residual_is = NULL) {
-  residual_composition <- parse_residual_facets(
-    gstudy_obj$formula,
-    gstudy_obj$data
-  )
+  residual_composition <- if (!is.null(gstudy_obj$sample_size_info) &&
+      !is.null(gstudy_obj$sample_size_info$residual$facets) &&
+      nzchar(gstudy_obj$sample_size_info$residual$facets)) {
+    gstudy_obj$sample_size_info$residual$facets
+  } else {
+    parse_residual_facets(
+      gstudy_obj$formula,
+      gstudy_obj$data
+    )
+  }
 
   residual_is_effective <- if (is.null(residual_is)) residual_composition else residual_is
 
@@ -518,6 +706,8 @@ maybe_append_composite <- function(coefficients, vc, n, weights, object,
     return(list(coefficients = coefficients, var_results = NULL))
   }
 
+  warn_if_composite_assumes_independence(gstudy_obj$correlations)
+
   composite_coefs <- calculate_composite_coefficients(
     vc = vc,
     n = n,
@@ -546,6 +736,41 @@ maybe_append_composite <- function(coefficients, vc, n, weights, object,
   coefficients <- dplyr::bind_rows(coefficients, composite_summary)
 
   list(coefficients = coefficients, var_results = var_results)
+}
+
+#' Warn Once When a Composite Is Built Without Dimension Covariances
+#'
+#' The composite variance is a quadratic form `w' Sigma w`; without covariance
+#' entries every off-diagonal of `Sigma` is zero and the composite silently
+#' assumes the dimensions are independent. That used to be the default for aov
+#' fits (P1-D) and is still reachable when a user writes `set_rescor(FALSE)`.
+#' Warns at most once per session.
+#'
+#' @param correlations The G-study correlations list (may be `NULL`).
+#' @return Invisibly `TRUE` if a warning was issued.
+#' @keywords internal
+warn_if_composite_assumes_independence <- function(correlations) {
+  has_cov <- !is.null(correlations) &&
+    ((!is.null(correlations$residual_cov) && nrow(correlations$residual_cov) > 0) ||
+       (!is.null(correlations$random_effect_cov) && length(correlations$random_effect_cov) > 0))
+
+  if (has_cov) {
+    return(invisible(FALSE))
+  }
+
+  if (isTRUE(getOption("facet.warned_composite_independence"))) {
+    return(invisible(FALSE))
+  }
+  options(facet.warned_composite_independence = TRUE)
+
+  warning(
+    "No dimension covariances are available, so the composite coefficients ",
+    "treat the dimensions as independent.\n",
+    "Add set_rescor(TRUE) for residual covariances and/or (1 | p | facet) for ",
+    "random-effect covariances to the G-study formula.",
+    call. = FALSE
+  )
+  invisible(TRUE)
 }
 
 #' Build D-Study Result Object

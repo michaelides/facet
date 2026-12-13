@@ -78,7 +78,7 @@ calculate_sample_size_info <- function(formula, data, nested = NULL) {
     }
   }
 
-  residual_facets <- parse_residual_facets(formula, data)
+  residual_facets <- parse_residual_facets(formula, data, nested = nested)
   residual_n <- calculate_residual_sample_size(data, residual_facets)
 
   all_facets <- unique(parsed$random_facets)
@@ -164,11 +164,18 @@ detect_nesting_patterns <- function(data, facets) {
       key <- paste0(f_nested, "_in_", f_nesting)
       if (key %in% names(nesting_relationships)) next
 
-      levels_nested <- unique(data[[f_nested]])
+      levels_nested <- unique(data[[f_nested]][!is.na(data[[f_nested]])])
+      levels_nesting <- unique(data[[f_nesting]][!is.na(data[[f_nesting]])])
+
+      # A facet with a single observed level trivially maps 1:1 onto every other
+      # facet, which would otherwise make it look like a nesting facet. Require at
+      # least two observed levels on both sides before inferring nesting.
+      if (length(levels_nested) < 2 || length(levels_nesting) < 2) next
 
       levels_nesting_per_nested <- sapply(levels_nested, function(lvl) {
-        subset_data <- data[data[[f_nested]] == lvl, ]
-        length(unique(subset_data[[f_nesting]]))
+        subset_data <- data[!is.na(data[[f_nested]]) & data[[f_nested]] == lvl, , drop = FALSE]
+        vals <- subset_data[[f_nesting]]
+        length(unique(vals[!is.na(vals)]))
       })
 
       min_levels <- min(levels_nesting_per_nested)
@@ -221,8 +228,20 @@ override_nesting_detection <- function(detected, user_nested, all_facets) {
 
     key <- paste0(nested_facet, "_in_", nesting_facet)
 
-    conflicting_key <- paste0(nested_facet, "_in_")
-    conflicting <- names(detected)[startsWith(names(detected), conflicting_key)]
+    # Overriding "<nested> is nested in <nesting>" replaces any prior nesting
+    # parent(s) of <nested> and removes an exact stale reverse key
+    # ("<nesting>_in_<nested>", which aliased facets can produce), while
+    # preserving higher-level chains such as "<nesting>_in_<grandparent>".
+    reverse_key <- paste0(nesting_facet, "_in_", nested_facet)
+    det_names <- names(detected)
+    conflicting <- if (length(det_names) > 0) {
+      det_names[
+        startsWith(det_names, paste0(nested_facet, "_in_")) |
+          det_names == reverse_key
+      ]
+    } else {
+      character(0)
+    }
 
     if (length(conflicting) > 0) {
       for (ck in conflicting) {
@@ -275,13 +294,17 @@ calculate_nested_sample_sizes <- function(data, nesting_info) {
       next
     }
 
-    nesting_levels <- unique(data[[nesting_facet]])
+    nesting_levels <- unique(data[[nesting_facet]][!is.na(data[[nesting_facet]])])
+    if (length(nesting_levels) == 0) {
+      next
+    }
 
     counts_per_group <- sapply(nesting_levels, function(lvl) {
-      subset_data <- data[data[[nesting_facet]] == lvl, ]
-      length(unique(subset_data[[nested_facet]]))
+      subset_data <- data[!is.na(data[[nesting_facet]]) & data[[nesting_facet]] == lvl, , drop = FALSE]
+      vals <- subset_data[[nested_facet]]
+      length(unique(vals[!is.na(vals)]))
     })
-    names(counts_per_group) <- nesting_levels
+    names(counts_per_group) <- as.character(nesting_levels)
 
     n_groups <- length(nesting_levels)
     mean_per_group <- mean(counts_per_group)
@@ -561,18 +584,18 @@ format_nested_footnote <- function(nested_info) {
 #' @return A named list where each element is a sample_size_info for that dimension.
 #'
 #' @keywords internal
-calculate_sample_size_info_per_dimension <- function(formula, data, dimension_var) {
+calculate_sample_size_info_per_dimension <- function(formula, data, dimension_var, nested = NULL) {
   if (!dimension_var %in% names(data)) {
     stop("Dimension variable '", dimension_var, "' not found in data", call. = FALSE)
   }
 
-  dimension_levels <- unique(data[[dimension_var]])
+  dimension_levels <- unique(data[[dimension_var]][!is.na(data[[dimension_var]])])
   dimension_levels <- sort(as.character(dimension_levels))
 
   result <- list()
   for (dim in dimension_levels) {
-    dim_data <- data[data[[dimension_var]] == dim, ]
-    result[[dim]] <- calculate_sample_size_info(formula, dim_data)
+    dim_data <- data[!is.na(data[[dimension_var]]) & as.character(data[[dimension_var]]) == dim, , drop = FALSE]
+    result[[dim]] <- calculate_sample_size_info(formula, dim_data, nested = nested)
   }
   result
 }
@@ -662,7 +685,7 @@ calculate_sample_size_tibble_per_dim <- function(sample_size_info_per_dim) {
   }
 
   dplyr::bind_rows(rows) %>%
-    dplyr::select(dim, effect, type, n)
+    dplyr::select(dplyr::all_of(c("dim", "effect", "type", "n")))
 }
 
 validate_n_tibble <- function(n, dimensions, facets) {
@@ -728,46 +751,35 @@ expand_n_per_dim <- function(n_tibble, sweep = TRUE) {
     ))
   }
 
-  facet_values <- unique(n_tibble$facet)
-
-  unique_n_per_dim_facet <- lapply(dims, function(d) {
-    lapply(facet_values, function(f) {
-      unique(n_tibble$n[n_tibble$dim == d & n_tibble$facet == f])
-    })
+  n_list <- lapply(dims, function(d) {
+    dim_data <- n_tibble[n_tibble$dim == d, , drop = FALSE]
+    facets <- unique(dim_data$facet)
+    stats::setNames(lapply(facets, function(f) {
+      unique(dim_data$n[dim_data$facet == f])
+    }), facets)
   })
-  is_sweep <- any(unlist(lapply(unique_n_per_dim_facet, function(per_facet) {
-    any(sapply(per_facet, length) > 1)
-  })))
+  names(n_list) <- dims
+  is_sweep <- any(vapply(n_list, function(per_facet) {
+    any(lengths(per_facet) > 1)
+  }, logical(1)))
 
   if (!is_sweep) {
-    n_list <- lapply(dims, function(d) {
-      dim_data <- n_tibble[n_tibble$dim == d, ]
-      stats::setNames(as.list(dim_data$n), dim_data$facet)
-    })
-    names(n_list) <- dims
     return(list(is_sweep = FALSE, n_list = n_list, grid = NULL))
   }
 
-  grid_list <- lapply(facet_values, function(f) {
-    unique(n_tibble$n[n_tibble$facet == f])
-  })
-  names(grid_list) <- facet_values
-
-  grid <- expand.grid(grid_list, stringsAsFactors = FALSE)
-
-  n_expanded <- lapply(dims, function(d) {
-    dim_data <- n_tibble[n_tibble$dim == d, ]
-    facet_n <- stats::setNames(as.list(dim_data$n), dim_data$facet)
-    list(dimension = d, facet_n = facet_n)
-  })
-  names(n_expanded) <- dims
+  # Expand within each dimension, never pool candidate sizes across dimensions.
+  # Fixed dimensions still contribute their single requested design.
+  grid <- dplyr::bind_rows(lapply(dims, function(d) {
+    dim_grid <- expand.grid(n_list[[d]], stringsAsFactors = FALSE)
+    cbind(data.frame(dim = d, stringsAsFactors = FALSE), dim_grid)
+  }))
 
   list(
     is_sweep = TRUE,
-    n_list = n_expanded,
+    n_list = n_list,
     grid = grid,
     dimensions = dims,
-    facets = facet_values
+    facets = unique(n_tibble$facet)
   )
 }
 

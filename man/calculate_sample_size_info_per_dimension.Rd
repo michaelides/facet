@@ -4,7 +4,12 @@
 \alias{calculate_sample_size_info_per_dimension}
 \title{Calculate Sample Size Information Per Dimension}
 \usage{
-calculate_sample_size_info_per_dimension(formula, data, dimension_var)
+calculate_sample_size_info_per_dimension(
+  formula,
+  data,
+  dimension_var,
+  nested = NULL
+)
 }
 \arguments{
 \item{formula}{A formula object.}

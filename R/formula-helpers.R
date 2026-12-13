@@ -29,7 +29,11 @@ is_multivariate <- function(formula) {
     return(TRUE)
   }
 
-  formula_char <- deparse(formula)
+  if (is_long_format_multivariate(formula)$is_long) {
+    return(TRUE)
+  }
+
+  formula_char <- paste(deparse(formula), collapse = " ")
 
   patterns <- c(
     "mvbind\\s*\\(",
@@ -43,13 +47,18 @@ is_multivariate <- function(formula) {
 #' Extract set_rescor Setting from Formula
 #'
 #' Parses the formula to detect if brms::set_rescor() is specified and returns its value.
-#' Returns FALSE by default (no residual correlations) if not specified.
+#' When the formula says nothing, `default` is returned.
 #'
 #' @param formula A formula object.
-#' @return Logical indicating whether to estimate residual correlations (default FALSE).
+#' @param default Value to return when the formula does not mention
+#'   `set_rescor()`. The multivariate aov path passes `TRUE` to match brms,
+#'   which sets `rescor` to `TRUE` by default for `mvbind()` models; leaving it
+#'   `FALSE` there meant the same formula produced covariance-aware composites
+#'   under brms and independence-assuming ones under aov (P1-D).
+#' @return Logical indicating whether to estimate residual correlations.
 #'
 #' @keywords internal
-extract_rescor_setting <- function(formula) {
+extract_rescor_setting <- function(formula, default = FALSE) {
   # Check if it's a brmsformula with rescor set
   if (inherits(formula, "brmsformula") || inherits(formula, "mvbrmsformula")) {
     # Try to get rescor from the formula object
@@ -71,8 +80,8 @@ extract_rescor_setting <- function(formula) {
     return(FALSE)
   }
 
-  # Default: no residual correlations
-  FALSE
+  # Formula is silent on rescor
+  default
 }
 
 #' Extract Random Effect Correlation Specifications from Formula
@@ -87,37 +96,59 @@ extract_rescor_setting <- function(formula) {
 #'
 #' @keywords internal
 extract_random_effect_cor <- function(formula) {
-  # Collapse multiple lines into single string for pattern matching
-  formula_char <- paste(deparse(formula), collapse = " ")
-
-  # Split formula by + to get individual terms
-  # This prevents matching across multiple terms
-  rhs <- sub(".*~", "", formula_char)
-  terms <- strsplit(rhs, "\\+")[[1]]
+  formulas_to_check <- list()
+  if (inherits(formula, "mvbrmsformula")) {
+    if (!is.null(formula$forms) && is.list(formula$forms) && length(formula$forms) > 0) {
+      formulas_to_check <- lapply(formula$forms, function(f) f$formula)
+    }
+  } else if (inherits(formula, "brmsformula") || inherits(formula, "bform")) {
+    if (!is.null(formula$formula)) {
+      formulas_to_check <- list(formula$formula)
+    }
+  } else {
+    formulas_to_check <- list(formula)
+  }
 
   result <- list()
 
-  # Pattern to match (1|cor_name|facet) - random effect with correlation
-  # This requires exactly 2 pipe characters in the term
-  pattern <- "^\\s*\\(\\s*1\\s*\\|\\s*(.+)\\s*\\|\\s*(.+)\\s*\\)\\s*$"
+  for (f_item in formulas_to_check) {
+    if (is.null(f_item)) next
 
-  for (term in terms) {
-    term <- trimws(term)
+    # Use reformulas::findbars() when available: it expands (1 || facet) to
+    # uncorrelated 1 | facet while preserving brms (1 | cor_id | facet) as a
+    # two-pipe bar expression.
+    if (requireNamespace("reformulas", quietly = TRUE)) {
+      bars <- tryCatch(reformulas::findbars(f_item), error = function(e) NULL)
+      if (!is.null(bars) && length(bars) > 0) {
+        for (bar in bars) {
+          bar_char <- paste(deparse(bar), collapse = " ")
+          if (grepl("\\|\\|", bar_char)) next
+          parts <- trimws(strsplit(bar_char, "\\|")[[1]])
+          if (length(parts) == 3 && nzchar(parts[2]) && nzchar(parts[3])) {
+            result[[parts[3]]] <- parts[2]
+          }
+        }
+        next
+      }
+    }
 
-    # Count pipes - correlation syntax has exactly 2 pipes
-    pipe_count <- length(gregexpr("\\|", term)[[1]])
+    formula_char <- paste(deparse(f_item), collapse = " ")
+    rhs <- sub(".*~", "", formula_char)
+    terms <- strsplit(rhs, "\\+")[[1]]
 
-    if (pipe_count == 2) {
-      # Extract the two parts
-      # Remove leading ( and trailing )
-      term_clean <- sub("^\\s*\\(\\s*1\\s*\\|\\s*", "", term)
-      term_clean <- sub("\\s*\\)\\s*$", "", term_clean)
+    for (term in terms) {
+      term <- trimws(term)
+      if (grepl("\\|\\|", term)) next
+      pipe_matches <- gregexpr("\\|", term)[[1]]
+      pipe_count <- if (length(pipe_matches) == 1 && pipe_matches[1] == -1L) 0L else length(pipe_matches)
 
-      parts <- strsplit(term_clean, "\\s*\\|\\s*")[[1]]
-      if (length(parts) == 2) {
-        cor_name <- trimws(parts[1])
-        facet_name <- trimws(parts[2])
-        result[[facet_name]] <- cor_name
+      if (pipe_count == 2L) {
+        term_clean <- sub("^\\s*\\(\\s*[^|]+\\|\\s*", "", term)
+        term_clean <- sub("\\s*\\)\\s*$", "", term_clean)
+        parts <- trimws(strsplit(term_clean, "\\|")[[1]])
+        if (length(parts) == 2 && nzchar(parts[1]) && nzchar(parts[2])) {
+          result[[parts[2]]] <- parts[1]
+        }
       }
     }
   }
@@ -152,6 +183,9 @@ parse_g_formula <- function(formula) {
   } else if (inherits(formula, "brmsformula") || inherits(formula, "bform")) {
     formula_terms <- terms(formula$formula)
     response <- formula$resp
+    if (is.null(response) || !nzchar(response)) {
+      response <- all.vars(formula$formula, max.names = 1)[1]
+    }
     formula_for_findbars <- formula$formula
   } else {
     formula_terms <- terms(formula)
@@ -203,12 +237,16 @@ parse_g_formula <- function(formula) {
 
   fixed_terms <- attr(formula_terms, "term.labels")
   if (!is.null(random_terms) && length(random_terms) > 0) {
-    random_pattern <- sapply(random_terms, function(x) {
-      paste0("\\Q", deparse(x), "\\E")
-    })
-    for (rp in random_pattern) {
-      fixed_terms <- fixed_terms[!grepl(rp, fixed_terms, fixed = TRUE)]
-    }
+    # findbars() returns the bar expression without surrounding parentheses, and
+    # terms() strips them too, so the deparsed random terms match term.labels
+    # exactly -- a plain set difference is correct here. (The previous \Q...\E
+    # pattern combined with fixed = TRUE never matched anything.)
+    random_labels <- vapply(
+      random_terms,
+      function(x) paste(deparse(x), collapse = " "),
+      character(1)
+    )
+    fixed_terms <- setdiff(fixed_terms, random_labels)
   }
 
   list(
@@ -252,9 +290,16 @@ validate_formula <- function(formula, estimator = "auto") {
 
   is_mv <- is_multivariate(formula)
   if (is_mv && estimator == "lme4") {
+    if (is_long_format_multivariate(formula)$is_long) {
+      stop(
+        "Long-format multivariate formulas require the 'brms' estimator.\n",
+        "Use: estimator = 'brms'",
+        call. = FALSE
+      )
+    }
     stop(
-      "Multivariate formulas (containing mvbind or set_rescor) require brms estimator.\n",
-      "Use: estimator = 'brms'",
+      "Multivariate formulas (containing mvbind or set_rescor) require brms or aov estimator.\n",
+      "Use: estimator = 'brms' or estimator = 'aov'",
       call. = FALSE
     )
   }
@@ -389,7 +434,10 @@ extract_response_names <- function(formula) {
     return(formula$responses)
   }
 
-  formula_char <- deparse(formula)
+  # Collapse: deparse() wraps long calls across multiple elements, which would
+  # make the mvbind() regex below fail to match and silently fall back to the
+  # placeholder name "response".
+  formula_char <- paste(deparse(formula), collapse = " ")
 
   if (is_multivariate(formula)) {
     resp_names <- character()
@@ -403,10 +451,11 @@ extract_response_names <- function(formula) {
     }
 
     if (length(resp_names) == 0 && inherits(formula, c("brmsformula", "bform"))) {
-      resp_names <- tryCatch(
-        response_names(formula),
-        error = function(e) character()
-      )
+      if (!is.null(formula$resp) && nzchar(formula$resp)) {
+        resp_names <- formula$resp
+      } else if (!is.null(formula$formula)) {
+        resp_names <- all.vars(formula$formula, max.names = 1)
+      }
     }
 
     if (length(resp_names) == 0) {
@@ -416,12 +465,14 @@ extract_response_names <- function(formula) {
     return(resp_names)
   } else {
     if (inherits(formula, c("brmsformula", "bform"))) {
-      resp <- tryCatch(
-        response_names(formula),
-        error = function(e) NULL
-      )
-      if (!is.null(resp) && length(resp) > 0) {
-        return(resp)
+      if (!is.null(formula$resp) && nzchar(formula$resp)) {
+        return(formula$resp)
+      }
+      if (!is.null(formula$formula)) {
+        all_vars <- all.vars(formula$formula, max.names = 1)
+        if (length(all_vars) > 0) {
+          return(all_vars[1])
+        }
       }
     }
 
@@ -517,6 +568,7 @@ is_long_format_multivariate <- function(formula) {
 #' }
 #'
 #' @examples
+#' \dontrun{
 #' # Fully crossed design: p, i, d all crossed with each other
 #' f1 <- score ~ (1 | p) + (1 | i) + (1 | d)
 #' parse_residual_facets(f1) # Returns "p:i:d"
@@ -530,13 +582,14 @@ is_long_format_multivariate <- function(formula) {
 #' )
 #' f2 <- score ~ (1 | p) + (1 | i:d) + (1 | d)
 #' parse_residual_facets(f2, nested_data) # May return "p:i" if i nested in d
+#' }
 #'
 #' @seealso
 #' \code{\link{detect_crossing_patterns_from_data}} for the underlying nesting detection
 #' \code{\link{parse_g_formula}} for parsing formula structure
 #'
 #' @keywords internal
-parse_residual_facets <- function(formula, data = NULL) {
+parse_residual_facets <- function(formula, data = NULL, nested = NULL) {
   parsed <- parse_g_formula(formula)
   facet_specs <- parsed$random_facet_specs
 
@@ -555,32 +608,23 @@ parse_residual_facets <- function(formula, data = NULL) {
   }
 
   base_facets <- base_facets[base_facets %in% names(data)]
-
-  nesting_facets <- character()
-  for (i in seq_along(base_facets)) {
-    for (j in seq_along(base_facets)) {
-      if (i == j) next
-
-      f_a <- base_facets[i]
-      f_b <- base_facets[j]
-
-      levels_a <- unique(data[[f_a]])
-
-      levels_b_per_a <- sapply(levels_a, function(lvl_a) {
-        subset_data <- data[data[[f_a]] == lvl_a, ]
-        length(unique(subset_data[[f_b]]))
-      })
-
-      min_levels <- min(levels_b_per_a)
-      max_levels <- max(levels_b_per_a)
-
-      if (min_levels == 1 && max_levels == 1) {
-        nesting_facets <- c(nesting_facets, f_b)
-      }
-    }
+  if (length(base_facets) == 0) {
+    return("")
+  }
+  if (length(base_facets) == 1) {
+    return(base_facets[1])
   }
 
-  nesting_facets <- unique(nesting_facets)
+  nesting_info <- detect_nesting_patterns(data, base_facets)
+  if (!is.null(nested) && length(nested) > 0) {
+    nesting_info <- override_nesting_detection(nesting_info, nested, base_facets)
+  }
+
+  nesting_facets <- unique(vapply(
+    nesting_info,
+    function(rel) rel$nesting_facet,
+    character(1)
+  ))
   residual_facets <- base_facets[!base_facets %in% nesting_facets]
 
   if (length(residual_facets) == 0) {
@@ -639,7 +683,7 @@ validate_interaction_levels <- function(formula, data, estimator = "lme4") {
       "meaning the interaction variance cannot be distinguished from residual variance.\n\n",
       "Solutions:\n",
       " 1. Remove the problematic interaction term from your model\n",
-      " 2. Use method = \"aov\" for ANOVA-based estimation which handles this differently\n",
+      " 2. Use estimator = \"aov\" for ANOVA-based estimation which handles this differently\n",
       " 3. Use estimator = \"brms\" for Bayesian estimation\n\n",
       "Note: In a fully crossed design where all facets are crossed with each other, ",
       "the highest-order interaction is typically confounded with the residual and should not be included.",

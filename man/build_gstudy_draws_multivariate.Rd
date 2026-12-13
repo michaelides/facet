@@ -4,7 +4,18 @@
 \alias{build_gstudy_draws_multivariate}
 \title{Build Multivariate gstudy Draws as Named List}
 \usage{
-build_gstudy_draws_multivariate(object, vc_draws, n, n_draws, components, dims)
+build_gstudy_draws_multivariate(
+  object,
+  vc_draws,
+  n,
+  n_draws,
+  components,
+  dims,
+  n_per_dim = NULL
+)
+}
+\arguments{
+\item{n_per_dim}{Optional resolved per-dimension sample sizes.}
 }
 \description{
 Returns a named list of tibbles, one per dimension.

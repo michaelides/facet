@@ -47,9 +47,24 @@ select_estimator <- function(formula, estimator = c("auto", "lme4", "brms", "aov
 
   # Check compatibility
   if (is_mv && estimator == "lme4") {
+    if (is_long_format_multivariate(formula)$is_long) {
+      stop(
+        "Long-format multivariate formulas require the 'brms' estimator.\n",
+        "Use: estimator = 'brms'",
+        call. = FALSE
+      )
+    }
     stop(
       "Multivariate formulas (containing mvbind or set_rescor) require brms or aov estimator.\n",
       "Use: estimator = 'brms' or estimator = 'aov'",
+      call. = FALSE
+    )
+  }
+
+  if (is_long_format_multivariate(formula)$is_long && estimator == "aov") {
+    stop(
+      "Long-format multivariate formulas require the 'brms' estimator.\n",
+      "Use: estimator = 'brms'",
       call. = FALSE
     )
   }
@@ -82,7 +97,7 @@ fit_lme4 <- function(formula, data, ...) {
   # Check for multivariate and stop if present
   if (is_multivariate(formula)) {
     stop(
-      "Multivariate formulas cannot be fit with lme4. Use brms estimator instead.",
+      "Multivariate formulas cannot be fit with lme4. Use estimator = 'brms' or estimator = 'aov' instead.",
       call. = FALSE
     )
   }
@@ -127,16 +142,14 @@ fit_brms <- function(formula, data, prior = NULL, ...) {
   if (has_set_rescor_in_formula && !inherits(formula, "brmsformula")) {
     stop(
       "'set_rescor()' should not be part of the formula right-hand side.\n",
-      "Use bf() to create a brmsformula and add set_rescor() with '+':\n",
-      "  bf(mvbind(y1, y2) ~ (1|person)) + set_rescor(TRUE)\n",
-      "Or use bf() if bf is not available:\n",
-      "  bf(mvbind(y1, y2) ~ (1|person)) + set_rescor(TRUE)",
+      "Use brms::bf() to create a brmsformula and add brms::set_rescor() with '+':\n",
+      "  brms::bf(mvbind(y1, y2) ~ (1 | person)) + brms::set_rescor(TRUE)",
       call. = FALSE
     )
   }
 
   if (is_multivariate(formula) && !inherits(formula, "brmsformula") && !inherits(formula, "mvbrmsformula")) {
-    formula <- bf(formula)
+    formula <- brms::bf(formula)
   }
 
   args <- list(...)
@@ -159,7 +172,7 @@ fit_brms <- function(formula, data, prior = NULL, ...) {
 
   model <- tryCatch(
     {
-      do.call(brm, args)
+      do.call(brms::brm, args)
     },
     error = function(e) {
       stop("Error fitting model with brms: ", e$message, call. = FALSE)
@@ -201,17 +214,18 @@ fit_brms <- function(formula, data, prior = NULL, ...) {
 #'
 #' @keywords internal
 extract_variance_components <- function(model, estimator, ci_method = "none",
+                                        conf_level = 0.95,
                                         nsim = 1000, boot.type = "perc",
                                         formula = NULL, ...) {
   if (estimator == "lme4") {
     extract_vc_lme4(model,
-      ci_method = ci_method, nsim = nsim,
+      ci_method = ci_method, conf_level = conf_level, nsim = nsim,
       boot.type = boot.type, formula = formula, ...
     )
   } else if (estimator == "brms") {
-    extract_vc_brms(model, formula = formula)
+    extract_vc_brms(model, conf_level = conf_level, formula = formula)
   } else if (estimator == "aov") {
-    extract_vc_aov(model, formula = formula)
+    extract_vc_aov(model, conf_level = conf_level, formula = formula)
   } else {
     stop("Unknown estimator: ", estimator, call. = FALSE)
   }

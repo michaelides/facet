@@ -16,7 +16,10 @@
 #' @param nested Optional named list specifying nesting relationships.
 #' Names are nested facets and values are nesting facets.
 #' For example, `list(task = "rater")` means task is nested within rater.
-#' If NULL (default), nesting is auto-detected from the data structure.
+#' If NULL (default), nesting is auto-detected from the data structure and
+#' stored in `sample_size_info$nested`. In subsequent [dstudy()] calls, sample
+#' sizes `n` for nested facets are interpreted as levels per nesting unit
+#' (Brennan's \eqn{n'}), and omitted `n` defaults to `harmonic_mean_per_group`.
 #' For the aov estimator, this is used by [adapt_aov_formula()] to rewrite
 #' the aov Error() decomposition so designs with nested facets (e.g. the
 #' brennan dataset, where Rater is nested within Task) fit without spurious
@@ -26,6 +29,9 @@
 #' for the lme4 estimator. One of "none" (default, no CIs), "profile" (more accurate,
 #' slower), or "boot" (bootstrap, most accurate, slowest).
 #' Only applicable for lme4 estimator; brms and aov provide CIs automatically.
+#' @param conf_level Numeric confidence/credible interval level in (0, 1) (default 0.95).
+#'   Passed to `lme4` profile/bootstrap intervals, `aov` Satterthwaite intervals,
+#'   and `brms` posterior credible intervals.
 #' @param nsim Integer: number of bootstrap simulations (only for ci_method = "boot").
 #'   Default is 1000.
 #' @param boot.type Character: bootstrap type, "perc" (percentile), "basic",
@@ -123,21 +129,34 @@
 #' )
 #'
 #' # Multivariate G-study (automatically uses brms)
-#' # Formatting data for multivariate example
-#' b_wide <- tidyr::pivot_wider(brennan, names_from = Task, values_from = Score,
-#'   names_prefix = "Task")
-#' g_multi <- gstudy(brms::mvbind(Task1, Task2) ~ (1 | Person) + (1 | Rater),
-#'   data = b_wide,
+#' # Simulate complete wide-format multivariate data (two correlated dimensions)
+#' mv_sim <- simulate_gtheory_data(
+#'   facets = list(Person = 15, Rater = 4),
+#'   vc = list(Person = 1.2, Rater = 0.3),
+#'   sd_residual = 0.8,
+#'   multivariate = TRUE,
+#'   n_dims = 2,
+#'   dim_names = c("Dim1", "Dim2"),
+#'   re_cor = list(Person = matrix(c(1, 0.6, 0.6, 1), 2, 2)),
+#'   seed = 42
+#' )
+#' g_multi <- gstudy(brms::mvbind(Dim1, Dim2) ~ (1 | p | Person) + (1 | Rater),
+#'   data = mv_sim,
 #'   iter = 2000, cores = 4, refresh = 1000
 #' )
 #' }
 gstudy <- function(formula, data, estimator = c("auto", "lme4", "brms", "aov"),
                    facets = NULL, nested = NULL, unbalanced = FALSE,
                    ci_method = c("none", "profile", "boot"),
+                   conf_level = 0.95,
                    nsim = 1000, boot.type = c("perc", "basic", "norm"),
                    prior = NULL, ...) {
   # 1. Match estimator argument
   estimator <- match.arg(estimator)
+  if (!is.numeric(conf_level) || length(conf_level) != 1 || !is.finite(conf_level) ||
+      conf_level <= 0 || conf_level >= 1) {
+    stop("'conf_level' must be a single numeric value between 0 and 1", call. = FALSE)
+  }
 
   # 2. Match ci_method argument
   ci_method <- match.arg(ci_method)
@@ -245,10 +264,19 @@ gstudy <- function(formula, data, estimator = c("auto", "lme4", "brms", "aov"),
   }
 
   # 8. Fit model
+  # Isolate lmer-only vs confint.merMod-only arguments when estimator == "lme4"
+  # so e.g. REML = FALSE does not leak into confint.merMod() and quiet = TRUE
+  # does not leak into lme4::lmer().
   model <- if (selected_estimator == "lme4") {
-    fit_lme4(formula, data, ...)
+    dots <- list(...)
+    confint_only_args <- c(
+      "parm", "zeta", "FUN", "quiet", "oldNames", "signames",
+      "parallel", "ncpus", "cl", "use.u", ".progress"
+    )
+    lmer_dots <- dots[!(names(dots) %in% confint_only_args)]
+    do.call(fit_lme4, c(list(formula = formula, data = data), lmer_dots))
   } else if (selected_estimator == "aov") {
-    fit_aov(formula, data, unbalanced = unbalanced, ...)
+    fit_aov(formula, data, unbalanced = unbalanced, nested = nested, conf_level = conf_level, ...)
   } else {
     fit_brms(formula, data, prior = prior, ...)
   }
@@ -256,17 +284,18 @@ gstudy <- function(formula, data, estimator = c("auto", "lme4", "brms", "aov"),
   # 8.5. Handle long-format multivariate extraction
   if (long_format_info$is_long && selected_estimator == "brms") {
     dimension_var <- long_format_info$dimension_var
-    dimensions <- unique(data[[dimension_var]])
+    dimensions <- sort(unique(as.character(data[[dimension_var]][!is.na(data[[dimension_var]])])))
 
-    # Calculate sample sizes per dimension
+    # Calculate sample sizes per dimension (honoring user nested overrides)
     sample_size_info_per_dim <- calculate_sample_size_info_per_dimension(
-      formula, data, dimension_var
+      formula, data, dimension_var, nested = nested
     )
     sample_size_tibble <- calculate_sample_size_tibble_per_dim(sample_size_info_per_dim)
 
     # Extract variance components with long-format handling
     vc <- extract_vc_brms_long_format(
       model,
+      conf_level = conf_level,
       formula = formula,
       dimension_var = dimension_var,
       data = data
@@ -275,19 +304,27 @@ gstudy <- function(formula, data, estimator = c("auto", "lme4", "brms", "aov"),
     # Extract facet specifications FIRST (preserves formula order)
     facet_specs <- extract_facet_specs(formula)
 
-    # Determine facets from variance components
-    facets <- unique(vc$component[vc$component != "Residual"])
+    # Determine base facets (honoring user facets arg and excluding interactions)
+    if (is.null(facets)) {
+      facets <- extract_facets(formula, vc)
+    }
+
+    # Compute facet sample sizes (main effects only), matching the regular path
+    facet_n <- sapply(facets, function(f) {
+      if (f %in% names(data)) {
+        length(unique(data[[f]][!is.na(data[[f]])]))
+      } else {
+        NA_integer_
+      }
+    })
 
     # Determine object of measurement from formula order (first random effect)
-    # For long-format models, facet_specs preserves the order from the formula
     object <- if (length(facet_specs) > 0) facet_specs[1] else if (length(facets) > 0) facets[1] else NULL
 
-    # Extract covariances for long-format multivariate models
-    # This is needed for composite coefficient calculation
-    covariances <- extract_covariances_brms_long_format(model, dimension_var, data, vc)
-
-    # For backward compatibility, also store in correlations slot
-    # The build_component_covariance_matrix function uses the covariances structure
+    # Extract covariances and correlations for long-format multivariate models
+    covariances <- extract_covariances_brms_long_format(
+      model, dimension_var, data, vc, conf_level = conf_level
+    )
     correlations <- covariances
 
     # Detect estimation issues
@@ -299,7 +336,8 @@ gstudy <- function(formula, data, estimator = c("auto", "lme4", "brms", "aov"),
       variance_components = vc,
       facets = facets,
       facet_specs = facet_specs,
-      sample_size_info = calculate_sample_size_info(formula, data),
+      facet_n = facet_n,
+      sample_size_info = calculate_sample_size_info(formula, data, nested = nested),
       sample_size_info_per_dim = sample_size_info_per_dim,
       sample_size_tibble = sample_size_tibble,
       estimator = selected_estimator,
@@ -323,6 +361,7 @@ gstudy <- function(formula, data, estimator = c("auto", "lme4", "brms", "aov"),
     model,
     selected_estimator,
     ci_method = ci_method,
+    conf_level = conf_level,
     nsim = nsim,
     boot.type = boot.type,
     formula = formula,
@@ -390,7 +429,13 @@ gstudy <- function(formula, data, estimator = c("auto", "lme4", "brms", "aov"),
       )
     } else if (selected_estimator == "aov") {
       if (!is.null(model$correlations)) {
-        correlations <- model$correlations
+        # The aov path reports correlations only. Derive the matching
+        # covariances from the stored variance components so the composite
+        # code (which reads residual_cov / random_effect_cov) sees the
+        # dimension dependence instead of silently assuming independence.
+        correlations <- derive_covariances_from_correlations(
+          model$correlations, vc, dimensions
+        )
       }
       if (isTRUE(model$is_unbalanced)) {
         is_unbalanced <- TRUE

@@ -127,7 +127,7 @@ draws <- gt_draws(d)
 draws <- gt_draws(d, what = "coefficients")
 
 # Multivariate - returns named list
-mg <- gstudy(cbind(score1, score2) ~ (1 | person) + (1 | item),
+mg <- gstudy(brms::mvbind(score1, score2) ~ (1 | person) + (1 | item),
   data = my_data, estimator = "brms", iter = 2000, cores = 4, refresh = 1000)
 md <- dstudy(mg, n = list(item = 10), estimation = "posterior")
 draws <- gt_draws(md)

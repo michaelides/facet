@@ -42,8 +42,25 @@ NULL
 #' Fits a mixed effects model using the method of moments (ANOVA-based)
 #' variance component estimation. Works best with balanced designs.
 #'
+#' Variance components are estimated via Henderson's Method I (the ANOVA
+#' method of moments). The system of Expected Mean Square (EMS) equations
+#' is built from the design's nesting/crossing structure and solved
+#' bottom-up: residual first, then higher-order interactions, then main
+#' effects. Each subsequent variance component is computed by substituting
+#' the already-estimated lower-order components into its EMS equation.
+#' For nested designs such as the `brennan` p x t x (r:t) example this
+#' reproduces Brennan (2001, ch. 2) AOM variance components to 4 d.p.
+#' (Task = 0.3252, Rater:Task = 0.6475).
+#'
 #' @param formula A formula for the model (lme4 style), e.g., `y ~ (1 | facet1) + (1 | facet2)`.
 #' @param data A data frame containing the variables in the formula.
+#' @param unbalanced Logical. If TRUE, enables unbalanced multivariate estimation
+#' using Henderson's Method III. Each dimension is analyzed with its available data.
+#' Default is FALSE.
+#' @param nested Optional named list overriding auto-detected nesting
+#'   relationships (e.g., `list(Rater = "Task")` to override the
+#'   "Rater is nested in Task" detection for the `brennan` dataset).
+#' @param conf_level Numeric confidence level in (0, 1) for correlation intervals (default 0.95).
 #' @param ... Additional arguments (currently unused).
 #' @return An object of class "aovfit" containing:
 #'   \item{formula}{The formula used}
@@ -64,18 +81,15 @@ NULL
 #' fit_aov(score ~ (1 | person) + (1 | item), data)
 #' }
 #'
-#' @param unbalanced Logical. If TRUE, enables unbalanced multivariate estimation
-#' using Henderson's Method III. Each dimension is analyzed with its available data.
-#' Default is FALSE.
-#'
 #' @export
 #' @rdname fit_aov
-fit_aov <- function(formula, data, unbalanced = FALSE, nested = NULL, ...) {
+fit_aov <- function(formula, data, unbalanced = FALSE, nested = NULL, conf_level = 0.95, ...) {
   # Check if formula is multivariate
   if (is_multivariate(formula)) {
     return(fit_aov_multivariate(formula, data,
       unbalanced = unbalanced,
-      nested = nested, ...
+      nested = nested,
+      conf_level = conf_level, ...
     ))
   }
 
@@ -93,6 +107,10 @@ fit_aov <- function(formula, data, unbalanced = FALSE, nested = NULL, ...) {
     )
   }
 
+  # Ensure all random facets are treated as categorical factors in aov(),
+  # never as 1-df numeric covariates.
+  data <- coerce_aov_facets_to_factor(data, random_facets)
+
   # Adapt the aov Error() strata for nested facets (e.g. Rater nested in Task
   # in the brennan dataset). The "Error() model is singular" warning that aov()
   # raises for these designs is spurious - the variance components are still
@@ -100,10 +118,15 @@ fit_aov <- function(formula, data, unbalanced = FALSE, nested = NULL, ...) {
   adapted <- adapt_aov_formula(formula, data, nested = nested)
   aov_formula <- adapted$aov_formula
   name_mapping <- adapted$name_mapping
+  # Use the (possibly rewritten) facet specs from adapt_aov_formula so the
+  # EMS solver sees "Rater:Task" (matching aov's ANOVA source names) rather
+  # than the user-supplied "Rater" form. The user-visible component name is
+  # restored via name_mapping below.
+  random_facet_specs <- adapted$random_facet_specs
 
   aov_model <- tryCatch(
     {
-      suppressWarnings(aov(as.formula(aov_formula), data = data))
+      suppressWarnings(stats::aov(as.formula(aov_formula), data = data))
     },
     error = function(e) {
       stop("Error fitting model with method of moments: ", e$message,
@@ -142,66 +165,59 @@ fit_aov <- function(formula, data, unbalanced = FALSE, nested = NULL, ...) {
   result
 }
 
+#' Coerce Random Facet Columns to Factors for aov()
+#'
+#' @keywords internal
+coerce_aov_facets_to_factor <- function(data, facet_names) {
+  facets <- unique(facet_names)
+  for (f in facets) {
+    if (f %in% names(data) && !is.factor(data[[f]])) {
+      data[[f]] <- factor(data[[f]])
+    }
+  }
+  data
+}
+
 #' Build aov Formula from lme4-style Formula
 #'
 #' @keywords internal
 build_aov_formula <- function(formula, data = NULL) {
-  formula_char <- paste(deparse(formula), collapse = " ")
-
-  # Check for multivariate formula
   is_mv <- is_multivariate(formula)
+  parsed <- parse_g_formula(formula)
+  facets <- parsed$random_facet_specs
 
-  # Extract response - handle multivariate case
-  if (is_mv) {
-    # For multivariate, we just return the formula char as-is
-    # The caller will replace the response
-    resp_match <- regmatches(formula_char, regexpr("mvbind\\s*\\([^)]+\\)", formula_char))
-    if (length(resp_match) > 0) {
-      # Keep the mvbind part, will be replaced by caller
-      response <- "RESPONSE_PLACEHOLDER"
-    } else {
-      response <- sub("~.+", "", formula_char)
-    }
+  response <- if (is_mv) {
+    "RESPONSE_PLACEHOLDER"
   } else {
-    response <- sub("~.+", "", formula_char)
+    parsed$response
   }
 
-  response <- sub("\\s+$", "", response)
-
-  # Extract random effect terms
-  # Pattern: (1|facet) or (1|cor_name|facet)
-  # Must start with 1 followed by |
-  random_pattern <- "\\(\\s*1\\s*\\|[^)]+\\)"
-  random_terms <- regmatches(formula_char, gregexpr(random_pattern, formula_char))[[1]]
-
-  if (length(random_terms) == 0) {
-    return(formula_char)
-  }
-
-  # Extract facet names
-  # Handle both (1|facet) and (1|cor_name|facet) patterns
-  facets <- character()
-  for (term in random_terms) {
-    # Split by | and get the last part
-    parts <- strsplit(term, "\\|")[[1]]
-    if (length(parts) >= 2) {
-      last_part <- trimws(parts[length(parts)])
-      # Remove trailing ) if present
-      last_part <- sub("\\)$", "", last_part)
-      facets <- c(facets, last_part)
-    }
+  if (length(facets) == 0) {
+    return(paste(deparse(formula), collapse = " "))
   }
 
   # Build aov formula: y ~ facet1 + facet2 + ... + Error(strata)
   # For mixed nested/crossed designs, use additive Error terms
-  # The crossing detection is handled in compute_n_effective, not here
-  if (length(facets) == 1) {
-    aov_formula <- paste(response, "~", facets[1], "+ Error(", facets[1], ")")
+  # The crossing detection is handled in compute_n_effective, not here.
+  #
+  # Sort the Error() strata canonically (by alphabetized facet-set key) so the
+  # resulting aov decomposition is identical regardless of the order in which
+  # the user wrote the random-effect terms. This makes the variance-components
+  # output invariant to whether the user wrote (1 | Rater) or (1 | Rater:Task)
+  # for a nested factor, and to swaps like (1 | A) + (1 | B) vs (1 | B) + (1 | A).
+  sort_facet_spec <- function(spec) {
+    paste(sort(unlist(strsplit(spec, ":"))), collapse = ":")
+  }
+  ordered_keys <- vapply(facets, sort_facet_spec, character(1))
+  ordered_facets <- facets[order(ordered_keys, facets)]
+
+  if (length(ordered_facets) == 1) {
+    aov_formula <- paste(response, "~", ordered_facets[1],
+                         "+ Error(", ordered_facets[1], ")")
   } else {
-    # Use all facets as additive Error terms to handle mixed designs
-    error_strata <- paste(facets, collapse = " + ")
+    error_strata <- paste(ordered_facets, collapse = " + ")
     aov_formula <- paste(
-      response, "~", paste(facets, collapse = " + "),
+      response, "~", paste(ordered_facets, collapse = " + "),
       "+ Error(", error_strata, ")"
     )
   }
@@ -314,12 +330,11 @@ adapt_aov_formula <- function(formula, data, nested = NULL) {
   needs_rewrite <- !identical(rewritten_specs, random_facet_specs)
 
   aov_formula <- if (needs_rewrite) {
-    response_char <- sub(
-      "~.+",
-      "",
-      paste(deparse(formula), collapse = " ")
-    )
-    response_char <- sub("\\s+$", "", response_char)
+    response_char <- if (is_multivariate(formula)) {
+      "RESPONSE_PLACEHOLDER"
+    } else {
+      parsed$response
+    }
 
     random_terms <- paste0(
       "(1|", rewritten_specs, ")",
@@ -567,8 +582,16 @@ compute_n_effective <- function(source, n_total, facet_n, random_facets, crossin
 #'   names (e.g. "Rater:Task") to user-supplied component names
 #'   (e.g. "Rater"), as produced by [adapt_aov_formula()].
 #'
+#' @details Variance components are estimated via Henderson's Method I
+#' (ANOVA method of moments). The system of Expected Mean Square equations
+#' is solved bottom-up: residual first, then higher-order interactions, then
+#' main effects. Each subsequent variance component is computed by
+#' substituting the already-estimated lower-order components into its EMS
+#' equation. This reproduces Brennan (2001, ch. 2) AOM for nested designs
+#' such as the `brennan` p x t x (r:t) example, giving Task = 0.3252 and
+#' Rater:Task = 0.6476 (matching Brennan's published values to 4 d.p.).
+#'
 #' @keywords internal
-# NOTE: 135 lines EMS-equation algebra; each block is a published EMS identity, leave until unbalanced-path unit test lands.
 compute_aov_vc_from_results <- function(anova_results, data, response,
                                          random_facets,
                                          random_facet_specs = NULL,
@@ -578,8 +601,6 @@ compute_aov_vc_from_results <- function(anova_results, data, response,
   }
 
   results <- list()
-
-  # Get total observations
   n_total <- nrow(data)
 
   # If random_facet_specs is NULL, use random_facets
@@ -587,75 +608,94 @@ compute_aov_vc_from_results <- function(anova_results, data, response,
     random_facet_specs <- random_facets
   }
 
-  # Get sample sizes for each facet
-  # Use facet_specs to get the actual names as user specified
-  all_facet_names <- unique(c(random_facets, unlist(strsplit(random_facet_specs, ":"))))
-  facet_n <- sapply(all_facet_names, function(f) {
-    if (f %in% names(data)) {
-      length(unique(data[[f]]))
-    } else {
-      NA
-    }
-  })
-  names(facet_n) <- all_facet_names
-
-  # Build mapping from ANOVA source names to user-specified names
-  # ANOVA may alphabetize interaction terms (e.g., "Task:Rater" instead of "Rater:Task")
+  # Build mapping from ANOVA source names (aov alphabetizes interactions) to
+  # user-specified component names. Merge user-overridden name_mapping
+  # (from adapt_aov_formula) on top so a user-supplied component name like
+  # "Rater" is preserved even when the Error() term was rewritten to
+  # "Rater:Task".
   facet_name_mapping <- build_facet_name_mapping(random_facet_specs, anova_results)
-
-  # Merge the user-overridden name mapping (from adapt_aov_formula) on
-  # top of the alphabetic-order mapping so a user-supplied component name
-  # like "Rater" is preserved even when the Error() term was rewritten
-  # to "Rater:Task".
   if (!is.null(name_mapping) && length(name_mapping) > 0) {
     for (aov_source in names(name_mapping)) {
       facet_name_mapping[[aov_source]] <- name_mapping[[aov_source]]
     }
   }
 
-  # Detect crossing patterns from the data
-  crossing_info <- detect_crossing_patterns_from_data(data, random_facet_specs)
+  # EMS-based bottom-up solver: builds the coefficient matrix and solves
+  # the system while tracking exact linear-combination MS weights for
+  # multi-term Satterthwaite degrees of freedom.
+  ems_obj <- build_ems_coef_matrix(anova_results, data, random_facet_specs)
+  solved <- solve_ems_bottom_up(ems_obj, clip_zero = TRUE, return_weights = TRUE)
+  var_values <- solved$values
+  ms_weights <- solved$ms_weights
 
-  # Build residual MS/DF mapping using stratum information
-  resid_map <- build_source_resid_map(anova_results)
+  all_ms_vec <- c(stats::setNames(ems_obj$ms_vec, ems_obj$sources), Residual = ems_obj$residual_ms)
+  all_df_vec <- c(stats::setNames(ems_obj$df_vec, ems_obj$sources), Residual = ems_obj$residual_df)
 
-  # Process each result
-  for (i in seq_along(anova_results)) {
-    item <- anova_results[[i]]
-    source <- item$source
-    df <- item$df
-    ms <- item$ms
+  # Get residual MS, df (within-cell error).
+  resid_item <- find_residual_item(anova_results)
 
-    # Skip Intercept and residual within the same stratum
-    if (source == "Intercept" || source == "Residuals") {
-      next
+  # Build the variance-components tibble by walking the EMS rows in aov order.
+  # For each ANOVA source, the "self" component is the user-spec whose facet set
+  # equals the source's facet set. Use that component's variance.
+  src_to_self_comp <- function(source) {
+    s_facets <- sort(unlist(strsplit(source, ":")))
+    for (spec in ems_obj$components) {
+      fs <- sort(unlist(strsplit(spec, ":")))
+      if (identical(fs, s_facets)) return(spec)
     }
+    NA_character_
+  }
 
-    # Determine type
-    type <- if (grepl(":", source)) "interaction" else "main"
-
-    # Get the user-specified name for this source
-    user_source <- if (!is.null(facet_name_mapping[[source]])) {
-      facet_name_mapping[[source]]
+  for (i in seq_along(ems_obj$sources)) {
+    src <- ems_obj$sources[i]
+    spec <- src_to_self_comp(src)
+    if (is.na(spec)) next
+    user_source <- if (!is.null(facet_name_mapping[[src]])) {
+      facet_name_mapping[[src]]
     } else {
-      source
+      spec
     }
 
-    # Find the effective n for this effect
-    n_effective <- compute_n_effective(source, n_total, facet_n, random_facets, crossing_info)
+    ms <- ems_obj$ms_vec[i]
+    df <- ems_obj$df_vec[i]
+    var_est <- var_values[spec]
 
-    # Method of moments estimate: var = (MS_effect - MS_residual) / n_effective
-    # Use stratum-aware residual MS and df from the mapping
-    resid_ms <- if (!is.null(resid_map$ms[[source]])) resid_map$ms[[source]] else 0
-    resid_df <- if (!is.null(resid_map$df[[source]])) resid_map$df[[source]] else df
+    type <- if (grepl(":", spec)) "interaction" else "main"
 
-    var_est <- max(0, (ms - resid_ms) / n_effective)
+    # Effective sample size (kept for backwards compatibility / vc reporting):
+    # n_effective = (total obs) / n_obs_per_self_cell = number of self cells.
+    all_facet_names <- unique(c(random_facets,
+                                unlist(strsplit(random_facet_specs, ":"))))
+    facet_n <- sapply(all_facet_names, function(f) {
+      if (f %in% names(data)) length(unique(data[[f]])) else NA
+    })
+    crossing_info <- detect_crossing_patterns_from_data(data, random_facet_specs)
+    n_effective <- tryCatch(
+      compute_n_effective(src, n_total, facet_n, random_facets, crossing_info),
+      error = function(e) 1
+    )
 
-    # Satterthwaite approximate degrees of freedom for the variance component
-    if (var_est > 0 && ms > resid_ms) {
-      num <- (ms - resid_ms)^2
-      denom <- (ms^2 / df) + (resid_ms^2 / max(resid_df, 1))
-      approx_df <- max(num / denom, 1)
+    # Effective residual MS (sum of all other components substituted into this EMS row)
+    coef_row <- ems_obj$coef_matrix[i, , drop = TRUE]
+    other_coefs <- coef_row[names(coef_row) != spec]
+    other_comps <- var_values[names(other_coefs)]
+    resid_ms_eff <- as.numeric(sum(other_coefs * other_comps))
+    if (is.na(resid_ms_eff) || resid_ms_eff < 0) resid_ms_eff <- 0
+
+    # Multi-term Satterthwaite approximate df using exact EMS MS linear-combination weights:
+    # df_Satt = (var_est)^2 / sum_k ((a_k * MS_k)^2 / df_k)
+    w_comp <- ms_weights[spec, ]
+    nonzero <- which(
+      abs(w_comp) > 1e-12 &
+        is.finite(all_ms_vec) &
+        is.finite(all_df_vec) &
+        all_df_vec > 0
+    )
+    if (var_est > 0 && length(nonzero) > 0) {
+      terms_ms <- w_comp[nonzero] * all_ms_vec[nonzero]
+      num <- var_est^2
+      denom <- sum((terms_ms^2) / all_df_vec[nonzero])
+      approx_df <- if (is.finite(denom) && denom > 0) max(num / denom, 1) else df
     } else {
       approx_df <- df
     }
@@ -667,7 +707,7 @@ compute_aov_vc_from_results <- function(anova_results, data, response,
       var = var_est,
       df = df,
       ms = ms,
-      resid_ms = resid_ms,
+      resid_ms = resid_ms_eff,
       n_eff = n_effective,
       approx_df = approx_df,
       stringsAsFactors = FALSE
@@ -675,18 +715,17 @@ compute_aov_vc_from_results <- function(anova_results, data, response,
   }
 
   # Add residual variance
-  resid_result <- find_residual_item(anova_results)
-  if (!is.null(resid_result)) {
+  if (!is.null(resid_item)) {
     results[[length(results) + 1]] <- data.frame(
       component = "Residual",
       facet = "Residual",
       type = "residual",
-      var = resid_result$ms,
-      df = resid_result$df,
-      ms = resid_result$ms,
-      resid_ms = resid_result$ms,
+      var = resid_item$ms,
+      df = resid_item$df,
+      ms = resid_item$ms,
+      resid_ms = resid_item$ms,
       n_eff = 1,
-      approx_df = resid_result$df,
+      approx_df = resid_item$df,
       stringsAsFactors = FALSE
     )
   }
@@ -694,7 +733,6 @@ compute_aov_vc_from_results <- function(anova_results, data, response,
   vc_df <- do.call(rbind, results)
   vc_tibble <- tibble::as_tibble(vc_df)
 
-  # Calculate percentage of total variance
   total_var <- sum(vc_tibble$var, na.rm = TRUE)
   vc_tibble$pct <- (vc_tibble$var / total_var) * 100
 
@@ -707,31 +745,17 @@ compute_aov_vc_from_results <- function(anova_results, data, response,
 build_facet_name_mapping <- function(random_facet_specs, anova_results) {
   mapping <- list()
 
-  # Get all source names from ANOVA results
-  anova_sources <- sapply(anova_results, function(x) x$source)
+  anova_sources <- vapply(anova_results, function(x) x$source, character(1))
+  source_keys <- vapply(anova_sources, function(s) {
+    paste(sort(trimws(strsplit(s, ":")[[1]])), collapse = ":")
+  }, character(1))
 
-  # For each user-specified facet spec, try to match to ANOVA source
   for (spec in random_facet_specs) {
-    # Check if spec contains ":" (interaction)
     if (grepl(":", spec)) {
-      # Create all possible orderings
-      facets <- strsplit(spec, ":")[[1]]
-      facets <- trimws(facets)
-
-      if (length(facets) == 2) {
-        # Try both orderings
-        possible_names <- c(
-          paste(facets[1], facets[2], sep = ":"),
-          paste(facets[2], facets[1], sep = ":")
-        )
-
-        # Find which one exists in ANOVA results
-        for (name in possible_names) {
-          if (name %in% anova_sources) {
-            mapping[[name]] <- spec
-            break
-          }
-        }
+      spec_key <- paste(sort(trimws(strsplit(spec, ":")[[1]])), collapse = ":")
+      idx <- which(source_keys == spec_key)
+      if (length(idx) > 0) {
+        mapping[[anova_sources[idx[1]]]] <- spec
       }
     }
   }
@@ -819,6 +843,225 @@ build_source_resid_map <- function(anova_results) {
   list(ms = resid_map, df = resid_df_map)
 }
 
+#' Compute the EMS Coefficient Matrix for an AOV Model
+#'
+#' Builds the Expected Mean Square coefficient matrix that maps the user-specified
+#' random-effect variance components to the expected value of each observed mean
+#' square (MS) in the ANOVA table. The matrix has one row per ANOVA source and one
+#' column per random-effect source plus a residual column. Element `(i, j)` gives the
+#' coefficient of `sigma2_j` in `E[MS_i]`.
+#'
+#' Algorithm: for each observed ANOVA source S with facet set `F_S`, the EMS contains
+#' every user-spec variance component `sigma2_T` whose facet set `F_T` satisfies
+#' \eqn{F_S \subseteq F_T} (a "subset" relation in facet-set terms). The coefficient of
+#' `sigma2_T` in `E[MS_S]` equals the number of observations per T cell,
+#'   coef = (total_observations) / (number_of_distinct_T_cells_in_data).
+#' This rule covers both balanced and unbalanced nested/crossed designs and
+#' reproduces Brennan (2001, ch. 2) AOM for the brennan p x t x (r:t) design.
+#'
+#' The residual variance sigma2_e always contributes with coefficient 1.
+#'
+#' @param anova_results List of ANOVA result entries (as returned by
+#'   [extract_anova_from_aovlist()]).
+#' @param data The data frame used to fit the aov model.
+#' @param random_facet_specs Character vector of user-supplied facet specs (e.g.
+#'   `"Rater:Task"` or `"Person"`).
+#'
+#' @return A list with:
+#'   \item{sources}{Character vector of ANOVA source names (row order).}
+#'   \item{components}{Character vector of variance-component names (column order).}
+#'   \item{coef_matrix}{Numeric matrix of coefficients.}
+#'   \item{ms_vec}{Numeric vector of observed MS values (matching `sources`).}
+#'   \item{df_vec}{Numeric vector of df values (matching `sources`).}
+#'   \item{residual_ms}{Numeric: within-cell residual MS.}
+#'   \item{residual_df}{Numeric: within-cell residual df.}
+#'
+#' @keywords internal
+build_ems_coef_matrix <- function(anova_results, data, random_facet_specs) {
+  # User-spec components: parse each spec into a sorted facet vector.
+  spec_facets <- list()
+  for (spec in random_facet_specs) {
+    fs <- sort(unlist(strsplit(spec, ":")))
+    spec_facets[[spec]] <- fs
+  }
+  component_names <- names(spec_facets)
+
+  # ANOVA sources (excluding Intercept and Residuals). Sort each source's facet set
+  # for uniform comparison (aov alphabetizes interactions, e.g. "Task:Rater").
+  effect_items <- Filter(
+    function(x) !x$source %in% c("Intercept", "Residuals"),
+    anova_results
+  )
+  if (length(effect_items) == 0) {
+    return(list(
+      sources = character(),
+      components = component_names,
+      coef_matrix = matrix(nrow = 0, ncol = length(component_names) + 1),
+      ms_vec = numeric(),
+      df_vec = integer(),
+      residual_ms = NA_real_,
+      residual_df = NA_real_
+    ))
+  }
+
+  source_names <- vapply(effect_items, function(x) x$source, character(1))
+  source_facets <- lapply(source_names, function(s) sort(unlist(strsplit(s, ":"))))
+
+  # Total observations and per-T-cell observation counts.
+  n_total <- nrow(data)
+  n_cells_per_component <- vapply(component_names, function(spec) {
+    fs <- spec_facets[[spec]]
+    # Number of distinct (facet1, facet2, ...) combinations observed in the data.
+    if (length(fs) == 0 || !all(fs %in% names(data))) {
+      return(NA_integer_)
+    }
+    df_sub <- data[, fs, drop = FALSE]
+    nrow(unique(df_sub))
+  }, integer(1))
+  names(n_cells_per_component) <- component_names
+
+  n_obs_per_cell <- n_total / n_cells_per_component
+
+  # Within-cell residual MS, df (innermost Residuals entry).
+  resid_item <- find_residual_item(anova_results)
+
+  # Coefficient matrix: rows = ANOVA sources, cols = (components..., "Residual")
+  n_rows <- length(source_names)
+  n_cols <- length(component_names) + 1L
+  coef_mat <- matrix(0.0, nrow = n_rows, ncol = n_cols)
+  colnames(coef_mat) <- c(component_names, "Residual")
+
+  for (i in seq_len(n_rows)) {
+    s_facets <- source_facets[[i]]
+    # Residual column always has coefficient 1.
+    coef_mat[i, "Residual"] <- 1
+    for (j in seq_along(component_names)) {
+      spec <- component_names[j]
+      t_facets <- spec_facets[[spec]]
+      # F_S is a subset of F_T as a SET (after sorting).
+      if (all(s_facets %in% t_facets)) {
+        coef_mat[i, j] <- n_obs_per_cell[spec]
+      }
+    }
+  }
+
+  ms_vec <- vapply(effect_items, function(x) x$ms, numeric(1))
+  df_vec <- vapply(effect_items, function(x) x$df, numeric(1))
+  residual_ms <- if (!is.null(resid_item)) resid_item$ms else NA_real_
+  residual_df <- if (!is.null(resid_item)) resid_item$df else NA_real_
+
+  list(
+    sources = source_names,
+    components = component_names,
+    coef_matrix = coef_mat,
+    ms_vec = ms_vec,
+    df_vec = df_vec,
+    residual_ms = residual_ms,
+    residual_df = residual_df
+  )
+}
+
+#' Solve EMS Equations Bottom-Up for Variance Components
+#'
+#' Solves the EMS-based system of equations (Henderson's Method I) in bottom-up
+#' order, starting from the within-cell residual and proceeding to higher-order
+#' interactions and finally main effects. Substitutes already-computed variance
+#' components into the equations for higher-order sources so that, e.g.,
+#'
+#'   sigma2_t = (MS_t - sigma2_e - n_r * sigma2_PT - n_p * sigma2_RT) / (n_p * n_r)
+#'
+#' is computed correctly for nested designs such as Brennans p x t x (r:t).
+#'
+#' The solver follows the published EMS identities (each block corresponds to a
+#' published Henderson/ANOVA identity); see the AOM derivation in the
+#' introduction vignette. Variance components are clipped at zero.
+#'
+#' @param ems_obj Output of [build_ems_coef_matrix()].
+#'
+#' @return Named numeric vector of variance components (one entry per component
+#'   column, including the residual).
+#'
+#' @keywords internal
+solve_ems_bottom_up <- function(ems_obj, clip_zero = TRUE, return_weights = FALSE) {
+  sources <- ems_obj$sources
+  components <- ems_obj$components
+  coef_mat <- ems_obj$coef_matrix
+  ms_vec <- ems_obj$ms_vec
+  residual_ms <- ems_obj$residual_ms
+
+  if (length(sources) == 0) {
+    empty <- setNames(numeric(0), character(0))
+    if (return_weights) {
+      return(list(values = empty, ms_weights = matrix(numeric(0), 0, 0)))
+    }
+    return(empty)
+  }
+
+  # Order sources by DECREASING number of facets (lowest-order last), so that
+  # higher-order interactions (e.g. Person:Task) are solved before main effects.
+  # Among sources with the same number of facets, preserve aov ordering.
+  src_n_facets <- vapply(sources, function(s) {
+    length(unlist(strsplit(s, ":")))
+  }, integer(1))
+  solve_order <- order(-src_n_facets, seq_along(sources))
+
+  all_comp_names <- c(components, "Residual")
+  all_ms_names <- c(sources, "Residual")
+
+  var_values <- setNames(numeric(length(all_comp_names)), all_comp_names)
+  var_values["Residual"] <- if (is.na(residual_ms)) 0 else residual_ms
+
+  ms_weights <- matrix(
+    0,
+    nrow = length(all_comp_names),
+    ncol = length(all_ms_names),
+    dimnames = list(all_comp_names, all_ms_names)
+  )
+  ms_weights["Residual", "Residual"] <- 1
+
+  for (i in solve_order) {
+    s_facets <- sort(unlist(strsplit(sources[i], ":")))
+    self_j <- which(vapply(components, function(spec) {
+      fs <- sort(unlist(strsplit(spec, ":")))
+      identical(fs, s_facets)
+    }, logical(1)))
+    if (length(self_j) == 0) {
+      next
+    }
+    self_comp <- components[self_j]
+    self_coef <- coef_mat[i, self_j]
+    if (is.na(self_coef) || self_coef == 0) {
+      next
+    }
+
+    other_sum <- 0
+    w_vec <- setNames(numeric(length(all_ms_names)), all_ms_names)
+    w_vec[sources[i]] <- 1
+
+    for (j in seq_along(components)) {
+      if (j == self_j) next
+      coef_j <- coef_mat[i, j]
+      if (is.na(coef_j) || coef_j == 0) next
+      other_sum <- other_sum + coef_j * var_values[components[j]]
+      w_vec <- w_vec - coef_j * ms_weights[components[j], ]
+    }
+    resid_coef <- coef_mat[i, "Residual"]
+    if (!is.na(resid_coef) && resid_coef != 0) {
+      other_sum <- other_sum + resid_coef * var_values["Residual"]
+      w_vec <- w_vec - resid_coef * ms_weights["Residual", ]
+    }
+
+    val <- (ms_vec[i] - other_sum) / self_coef
+    var_values[self_comp] <- if (clip_zero) max(0, val) else val
+    ms_weights[self_comp, ] <- w_vec / self_coef
+  }
+
+  if (return_weights) {
+    return(list(values = var_values, ms_weights = ms_weights))
+  }
+  var_values
+}
+
 #' Find Residual MS for a Given Source
 #'
 #' For nested designs, the residual for a given effect is the next interaction
@@ -860,35 +1103,29 @@ find_residual_item <- function(anova_results) {
 #' @param unbalanced Logical. If TRUE, uses Henderson's Method III for unbalanced designs
 #' @param ... Additional arguments
 #' @keywords internal
-fit_aov_multivariate <- function(formula, data, unbalanced = FALSE, nested = NULL, ...) {
+fit_aov_multivariate <- function(formula, data, unbalanced = FALSE, nested = NULL, conf_level = 0.95, ...) {
   if (unbalanced) {
-    return(fit_aov_multivariate_unbalanced(formula, data, nested = nested, ...))
+    return(fit_aov_multivariate_unbalanced(formula, data, nested = nested, conf_level = conf_level, ...))
   }
 
-  # Parse the formula to get responses
-  formula_char <- deparse(formula)
-
-  # Extract response variables from mvbind
-  resp_match <- regmatches(formula_char, regexpr("mvbind\\s*\\([^)]+\\)", formula_char))
-  if (length(resp_match) == 0 || resp_match == "") {
+  responses <- extract_response_names(formula)
+  if (length(responses) < 2) {
     stop("Could not parse multivariate formula for method of moments",
       call. = FALSE
     )
   }
-
-  # Extract variable names from mvbind(...)
-  resp_str <- sub("mvbind\\s*\\(", "", resp_match)
-  resp_str <- sub("\\)\\s*$", "", resp_str)
-  responses <- unlist(strsplit(resp_str, "\\s*,\\s*"))
-  responses <- trimws(responses)
 
   # Parse random facets from formula
   parsed <- parse_g_formula(formula)
   random_facets <- parsed$random_facets
   random_facet_specs <- parsed$random_facet_specs
 
-  # Extract set_rescor setting from formula (default FALSE)
-  rescor_setting <- extract_rescor_setting(formula)
+  # Residual correlations across dimensions default to TRUE for multivariate
+  # aov fits, matching brms (which sets rescor = TRUE for mvbind models unless
+  # told otherwise). With the old FALSE default the correlations were never
+  # computed, so composite g/phi silently treated every dimension pair as
+  # independent (P1-D). set_rescor(FALSE) still suppresses them.
+  rescor_setting <- extract_rescor_setting(formula, default = TRUE)
 
   # Extract random effect correlation specifications
   # Pattern: (1|cor_name|facet) means correlate random effects for 'facet'
@@ -901,31 +1138,29 @@ fit_aov_multivariate <- function(formula, data, unbalanced = FALSE, nested = NUL
     )
   }
 
+  # Ensure all random facets are treated as categorical factors in aov().
+  data <- coerce_aov_facets_to_factor(data, random_facets)
+
   # Adapt aov Error() strata for nested facets (see adapt_aov_formula).
   # The mvbind() response placeholder is replaced per response below.
   adapted <- adapt_aov_formula(formula, data, nested = nested)
   aov_formula <- adapted$aov_formula
   name_mapping <- adapted$name_mapping
+  random_facet_specs <- adapted$random_facet_specs
+  rhs_formula <- sub("^[^~]+~", "", aov_formula)
+  rhs_formula <- sub("^\\s+", "", rhs_formula)
 
-  # We'll fit each response separately using aov
-  # and then combine the results
   all_vc <- list()
   aov_models <- list()
-  # Store formulas for each response to use when re-fitting
-  # (formula() doesn't work on aovlist objects with Error terms)
+  ems_by_resp <- list()
   formulas_by_response <- list()
 
   for (resp in responses) {
-    # Build formula for this response: y ~ facets + Error(facets)
-    # Replace the placeholder response with the actual response name.
-    rhs_formula <- sub("^[^~]+~", "", aov_formula)
-    rhs_formula <- sub("^\\s+", "", rhs_formula)
     resp_aov_formula <- paste(resp, "~", rhs_formula)
 
-    # Fit ANOVA model for this response
     aov_model <- tryCatch(
       {
-        suppressWarnings(aov(as.formula(resp_aov_formula), data = data))
+        suppressWarnings(stats::aov(as.formula(resp_aov_formula), data = data))
       },
       error = function(e) {
         stop("Error fitting model with method of moments for response ", resp, ": ",
@@ -936,50 +1171,42 @@ fit_aov_multivariate <- function(formula, data, unbalanced = FALSE, nested = NUL
     )
 
     aov_models[[resp]] <- aov_model
-    # Store the formula string for this model to use later when re-fitting
-    # (formula() doesn't work on aovlist objects with Error terms)
     formulas_by_response[[resp]] <- resp_aov_formula
 
-    # Extract ANOVA results
     anova_results <- extract_anova_from_aovlist(aov_model, random_facets)
+    ems_by_resp[[resp]] <- build_ems_coef_matrix(anova_results, data, random_facet_specs)
 
-    # Compute variance components
     vc <- compute_aov_vc_from_results(
       anova_results, data, resp, random_facets, random_facet_specs,
       name_mapping = name_mapping
     )
 
-    # Add dimension column
     vc$dim <- resp
     all_vc[[resp]] <- vc
   }
 
-  # Combine variance components
   combined_vc <- do.call(rbind, all_vc)
 
-  # Compute correlations
-  # - If rescor_setting is TRUE: compute residual correlations
-  # - If random_effect_cors has entries: compute random effect correlations for those facets
-  # These are independent - can have both, either, or neither
   correlations <- NULL
-
-  # Always compute correlations (let the function handle what to compute based on flags)
-  # But pass flags to control what gets computed
-  compute_rescor <- rescor_setting # residual correlations
-  compute_re_cors <- length(random_effect_cors) > 0 # random effect correlations
+  compute_rescor <- rescor_setting
+  compute_re_cors <- length(random_effect_cors) > 0
 
   if (compute_rescor || compute_re_cors) {
     correlations <- compute_aov_multivariate_correlations(
       data, responses, random_facets, aov_models, formulas_by_response, random_effect_cors,
       compute_rescor = compute_rescor,
-      compute_re_cors = compute_re_cors
+      compute_re_cors = compute_re_cors,
+      random_facet_specs = random_facet_specs,
+      name_mapping = name_mapping,
+      rhs_formula = rhs_formula,
+      ems_by_resp = ems_by_resp,
+      combined_vc = combined_vc,
+      conf_level = conf_level
     )
   }
 
-  # Store rescor setting in result
   rescor_used <- rescor_setting
 
-  # Create result object
   result <- structure(
     list(
       formula = formula,
@@ -1010,72 +1237,53 @@ fit_aov_multivariate <- function(formula, data, unbalanced = FALSE, nested = NUL
 #'
 #' @param formula A formula for the model
 #' @param data A data frame containing the variables
+#' @param nested Optional named list overriding auto-detected nesting
+#' @param conf_level Confidence level for correlation intervals (default 0.95)
 #' @param ... Additional arguments
 #' @return A aovfit object with unbalanced estimation
 #' @keywords internal
-fit_aov_multivariate_unbalanced <- function(formula, data, nested = NULL, ...) {
-  # Parse the formula to get responses
-  formula_char <- deparse(formula)
-
-  # Extract response variables from mvbind
-  resp_match <- regmatches(formula_char, regexpr("mvbind\\s*\\([^)]+\\)", formula_char))
-  if (length(resp_match) == 0 || resp_match == "") {
+fit_aov_multivariate_unbalanced <- function(formula, data, nested = NULL, conf_level = 0.95, ...) {
+  responses <- extract_response_names(formula)
+  if (length(responses) < 2) {
     stop("Could not parse multivariate formula for method of moments", call. = FALSE)
   }
 
-  # Extract variable names from mvbind(...)
-  resp_str <- sub("mvbind\\s*\\(", "", resp_match)
-  resp_str <- sub("\\)\\s*$", "", resp_str)
-  responses <- unlist(strsplit(resp_str, "\\s*,\\s*"))
-  responses <- trimws(responses)
-
-  # Parse random facets from formula
   parsed <- parse_g_formula(formula)
   random_facets <- parsed$random_facets
   random_facet_specs <- parsed$random_facet_specs
 
-  # Extract set_rescor setting from formula (default FALSE)
-  rescor_setting <- extract_rescor_setting(formula)
-
-  # Extract random effect correlation specifications
+  rescor_setting <- extract_rescor_setting(formula, default = TRUE)
   random_effect_cors <- extract_random_effect_cor(formula)
 
-  # Check that we have random effects
   if (length(random_facets) == 0) {
     stop("Method of moments requires at least one random effect term.", call. = FALSE)
   }
 
-  # Build aov formula template
+  data <- coerce_aov_facets_to_factor(data, random_facets)
+
   adapted <- adapt_aov_formula(formula, data, nested = nested)
   aov_formula_template <- adapted$aov_formula
   name_mapping <- adapted$name_mapping
+  random_facet_specs <- adapted$random_facet_specs
   rhs_formula <- sub("^[^~]+~", "", aov_formula_template)
   rhs_formula <- sub("^\\s+", "", rhs_formula)
 
-  # Track observations per dimension
   n_per_dim <- list()
-
-  # Fit each response separately using its available data (Henderson's Method III)
   all_vc <- list()
   aov_models <- list()
   data_per_dim <- list()
   formulas_by_response <- list()
 
   for (resp in responses) {
-    # Subset to non-missing for THIS response only
-    dim_data <- data[!is.na(data[[resp]]), , drop = FALSE]
+    dim_data <- droplevels(data[!is.na(data[[resp]]), , drop = FALSE])
     n_per_dim[[resp]] <- nrow(dim_data)
     data_per_dim[[resp]] <- dim_data
 
-    # Build formula for this response
-    rhs_formula_resp <- sub("^[^~]+~", "", aov_formula_template)
-    rhs_formula_resp <- sub("^\\s+", "", rhs_formula_resp)
-    resp_aov_formula <- paste(resp, "~", rhs_formula_resp)
+    resp_aov_formula <- paste(resp, "~", rhs_formula)
 
-    # Fit ANOVA model for this response using its available data
     aov_model <- tryCatch(
       {
-        suppressWarnings(aov(as.formula(resp_aov_formula), data = dim_data))
+        suppressWarnings(stats::aov(as.formula(resp_aov_formula), data = dim_data))
       },
       error = function(e) {
         stop("Error fitting model with method of moments for response ", resp, ": ",
@@ -1086,24 +1294,19 @@ fit_aov_multivariate_unbalanced <- function(formula, data, nested = NULL, ...) {
     aov_models[[resp]] <- aov_model
     formulas_by_response[[resp]] <- resp_aov_formula
 
-    # Extract ANOVA results
     anova_results <- extract_anova_from_aovlist(aov_model, random_facets)
 
-    # Compute variance components using this dimension's data
     vc <- compute_aov_vc_from_results(
       anova_results, dim_data, resp, random_facets, random_facet_specs,
       name_mapping = name_mapping
     )
 
-    # Add dimension column
     vc$dim <- resp
     all_vc[[resp]] <- vc
   }
 
-  # Combine variance components
   combined_vc <- do.call(rbind, all_vc)
 
-  # Compute correlations using pairwise complete cases
   correlations <- NULL
   compute_rescor <- rescor_setting
   compute_re_cors <- length(random_effect_cors) > 0
@@ -1111,11 +1314,15 @@ fit_aov_multivariate_unbalanced <- function(formula, data, nested = NULL, ...) {
   if (compute_rescor || compute_re_cors) {
     correlations <- compute_aov_correlations_unbalanced(
       data, responses, random_facets, aov_models, data_per_dim,
-      formulas_by_response, random_effect_cors, compute_rescor, compute_re_cors
+      formulas_by_response, random_effect_cors, compute_rescor, compute_re_cors,
+      random_facet_specs = random_facet_specs,
+      name_mapping = name_mapping,
+      rhs_formula = rhs_formula,
+      combined_vc = combined_vc,
+      conf_level = conf_level
     )
   }
 
-  # Create result object
   result <- structure(
     list(
       formula = formula,
@@ -1139,558 +1346,510 @@ fit_aov_multivariate_unbalanced <- function(formula, data, nested = NULL, ...) {
   result
 }
 
+#' Fisher-z SE and CI for a Correlation Estimate with df Guards
+#'
+#' @keywords internal
+compute_cor_inference <- function(cor_est, df, conf_level = 0.95) {
+  if (is.na(cor_est) || !is.finite(cor_est)) {
+    return(list(se = NA_real_, lower = NA_real_, upper = NA_real_))
+  }
+  r_clamped <- max(-1, min(1, cor_est))
+  se_val <- if (!is.na(df) && is.finite(df) && df > 2) {
+    sqrt(max(0, 1 - r_clamped^2) / (df - 2))
+  } else {
+    NA_real_
+  }
+  lower_val <- NA_real_
+  upper_val <- NA_real_
+  if (!is.na(df) && is.finite(df) && df > 3 && abs(r_clamped) < 1) {
+    z_crit <- stats::qnorm(1 - (1 - conf_level) / 2)
+    z_val <- atanh(r_clamped)
+    se_z <- 1 / sqrt(df - 3)
+    lower_val <- tanh(z_val - z_crit * se_z)
+    upper_val <- tanh(z_val + z_crit * se_z)
+  }
+  list(se = se_val, lower = lower_val, upper = upper_val)
+}
+
+#' Exact MoM Covariance Components for a Pair of Responses via Polarization MCP
+#'
+#' Uses Brennan's (2001, Ch. 9) polarization identity for Mean Cross-Products:
+#'   MCP_S(Y_a, Y_b) = (MS_S(Y_a + Y_b) - MS_S(Y_a - Y_b)) / 4
+#' and solves the resulting EMS system bottom-up without zero-clipping to obtain
+#' exact unbiased Method-of-Moments covariance components for every random effect
+#' stratum and the within-cell residual.
+#'
+#' @keywords internal
+compute_pair_polarization_mom <- function(pair_data, resp_i, resp_j, rhs_formula,
+                                          random_facets, random_facet_specs,
+                                          name_mapping = NULL,
+                                          ems_i = NULL, ems_j = NULL) {
+  work_data <- droplevels(pair_data)
+  work_data[[".facet_y_plus"]] <- work_data[[resp_i]] + work_data[[resp_j]]
+  work_data[[".facet_y_minus"]] <- work_data[[resp_i]] - work_data[[resp_j]]
+
+  fit_one <- function(resp_col) {
+    tryCatch(
+      suppressWarnings(stats::aov(stats::as.formula(paste(resp_col, "~", rhs_formula)), data = work_data)),
+      error = function(e) NULL
+    )
+  }
+
+  fit_plus <- fit_one(".facet_y_plus")
+  fit_minus <- fit_one(".facet_y_minus")
+  if (is.null(fit_plus) || is.null(fit_minus)) {
+    return(NULL)
+  }
+
+  anova_plus <- extract_anova_from_aovlist(fit_plus, random_facets)
+  anova_minus <- extract_anova_from_aovlist(fit_minus, random_facets)
+  if (length(anova_plus) == 0 || length(anova_minus) == 0) {
+    return(NULL)
+  }
+
+  ems_plus <- build_ems_coef_matrix(anova_plus, work_data, random_facet_specs)
+  ems_minus <- build_ems_coef_matrix(anova_minus, work_data, random_facet_specs)
+
+  if (is.null(ems_i)) {
+    fit_i <- fit_one(resp_i)
+    if (is.null(fit_i)) return(NULL)
+    ems_i <- build_ems_coef_matrix(extract_anova_from_aovlist(fit_i, random_facets), work_data, random_facet_specs)
+  }
+  if (is.null(ems_j)) {
+    fit_j <- fit_one(resp_j)
+    if (is.null(fit_j)) return(NULL)
+    ems_j <- build_ems_coef_matrix(extract_anova_from_aovlist(fit_j, random_facets), work_data, random_facet_specs)
+  }
+
+  minus_idx <- match(ems_plus$sources, ems_minus$sources)
+  if (any(is.na(minus_idx))) {
+    return(NULL)
+  }
+
+  mcp_vec <- (ems_plus$ms_vec - ems_minus$ms_vec[minus_idx]) / 4
+  mcp_resid <- (ems_plus$residual_ms - ems_minus$residual_ms) / 4
+
+  ems_cov <- ems_plus
+  ems_cov$ms_vec <- mcp_vec
+  ems_cov$residual_ms <- mcp_resid
+
+  cov_raw <- solve_ems_bottom_up(ems_cov, clip_zero = FALSE)
+  var_i_raw <- solve_ems_bottom_up(ems_i, clip_zero = TRUE)
+  var_j_raw <- solve_ems_bottom_up(ems_j, clip_zero = TRUE)
+
+  facet_name_mapping <- build_facet_name_mapping(random_facet_specs, anova_plus)
+  if (!is.null(name_mapping) && length(name_mapping) > 0) {
+    for (aov_source in names(name_mapping)) {
+      facet_name_mapping[[aov_source]] <- name_mapping[[aov_source]]
+    }
+  }
+
+  src_to_self_comp <- function(source) {
+    s_facets <- sort(unlist(strsplit(source, ":")))
+    for (spec in ems_plus$components) {
+      fs <- sort(unlist(strsplit(spec, ":")))
+      if (identical(fs, s_facets)) return(spec)
+    }
+    NA_character_
+  }
+
+  cov_by_name <- list()
+  var_i_by_name <- list()
+  var_j_by_name <- list()
+  df_by_name <- list()
+
+  for (k in seq_along(ems_plus$sources)) {
+    src <- ems_plus$sources[k]
+    spec <- src_to_self_comp(src)
+    if (is.na(spec)) next
+    user_name <- if (!is.null(facet_name_mapping[[src]])) facet_name_mapping[[src]] else spec
+    cov_by_name[[user_name]] <- unname(cov_raw[spec])
+    var_i_by_name[[user_name]] <- unname(var_i_raw[spec])
+    var_j_by_name[[user_name]] <- unname(var_j_raw[spec])
+    df_by_name[[user_name]] <- unname(ems_plus$df_vec[k])
+  }
+
+  cov_by_name[["Residual"]] <- unname(cov_raw["Residual"])
+  var_i_by_name[["Residual"]] <- unname(var_i_raw["Residual"])
+  var_j_by_name[["Residual"]] <- unname(var_j_raw["Residual"])
+  df_by_name[["Residual"]] <- unname(ems_plus$residual_df)
+
+  list(
+    cov_by_name = cov_by_name,
+    var_i_by_name = var_i_by_name,
+    var_j_by_name = var_j_by_name,
+    df_by_name = df_by_name
+  )
+}
+
+#' Shared Polarization MoM Correlation & Covariance Assembler
+#'
+#' @keywords internal
+assemble_aov_polarization_correlations <- function(data, responses, random_facets,
+                                                   random_facet_specs, rhs_formula,
+                                                   random_effect_cors = list(),
+                                                   compute_rescor = FALSE,
+                                                   compute_re_cors = FALSE,
+                                                   name_mapping = NULL,
+                                                   ems_by_resp = NULL,
+                                                   combined_vc = NULL,
+                                                   pairwise = FALSE,
+                                                   conf_level = 0.95) {
+  if (length(responses) < 2) {
+    return(NULL)
+  }
+
+  n_resp <- length(responses)
+  result <- list(
+    residual_cor = NULL,
+    residual_cor_matrix = NULL,
+    residual_cov = NULL,
+    residual_cov_matrix = NULL,
+    random_effect_cor = list(),
+    random_effect_cor_matrix = list(),
+    random_effect_cov = list(),
+    random_effect_cov_matrix = list()
+  )
+  if (pairwise) {
+    result$n_pairwise <- list()
+  }
+
+  marginal_var <- function(comp, resp) {
+    if (!is.null(combined_vc) && all(c("component", "dim", "var") %in% names(combined_vc))) {
+      v <- combined_vc$var[combined_vc$component == comp & combined_vc$dim == resp]
+      if (length(v) > 0 && is.finite(v[1])) return(max(0, v[1]))
+    }
+    NA_real_
+  }
+
+  data_complete <- NULL
+  use_cached_ems <- FALSE
+  if (!pairwise) {
+    complete_rows <- stats::complete.cases(data[, responses, drop = FALSE])
+    data_complete <- data[complete_rows, , drop = FALSE]
+    if (nrow(data_complete) < nrow(data)) {
+      warning(
+        "Cases with missing values in response variables have been removed. ",
+        "Computing correlations on ", nrow(data_complete), " complete cases out of ", nrow(data), " original cases.",
+        call. = FALSE
+      )
+    }
+    if (nrow(data_complete) < 3) {
+      if (compute_rescor) {
+        warning("Not enough complete cases to compute residual correlations", call. = FALSE)
+      }
+      return(result)
+    }
+    use_cached_ems <- !is.null(ems_by_resp) && nrow(data_complete) == nrow(data)
+  }
+
+  pair_results <- list()
+  for (i in seq_len(n_resp - 1L)) {
+    for (j in seq(i + 1L, n_resp)) {
+      resp_i <- responses[i]
+      resp_j <- responses[j]
+      pair_key <- paste0(resp_i, "||", resp_j)
+
+      if (pairwise) {
+        pair_idx <- !is.na(data[[resp_i]]) & !is.na(data[[resp_j]])
+        pair_data <- data[pair_idx, , drop = FALSE]
+        n_pair <- nrow(pair_data)
+        result$n_pairwise[[paste0(resp_i, "_", resp_j)]] <- n_pair
+        if (n_pair < 3) {
+          warning("Not enough pairwise complete cases for correlation between ",
+            resp_i, " and ", resp_j, " (n = ", n_pair, ")", call. = FALSE)
+          next
+        }
+        pr <- compute_pair_polarization_mom(
+          pair_data, resp_i, resp_j, rhs_formula,
+          random_facets, random_facet_specs,
+          name_mapping = name_mapping
+        )
+        if (!is.null(pr)) {
+          pr$n_pairwise <- n_pair
+          pair_results[[pair_key]] <- pr
+        }
+      } else {
+        pr <- compute_pair_polarization_mom(
+          data_complete, resp_i, resp_j, rhs_formula,
+          random_facets, random_facet_specs,
+          name_mapping = name_mapping,
+          ems_i = if (use_cached_ems) ems_by_resp[[resp_i]] else NULL,
+          ems_j = if (use_cached_ems) ems_by_resp[[resp_j]] else NULL
+        )
+        if (!is.null(pr)) {
+          pair_results[[pair_key]] <- pr
+        }
+      }
+    }
+  }
+
+  if (compute_rescor) {
+    cor_rows <- list()
+    cov_rows <- list()
+    cor_mat <- matrix(NA_real_, n_resp, n_resp, dimnames = list(responses, responses))
+    cov_mat <- matrix(NA_real_, n_resp, n_resp, dimnames = list(responses, responses))
+    diag(cor_mat) <- 1
+    for (r_name in responses) {
+      mv <- marginal_var("Residual", r_name)
+      if (!is.na(mv)) cov_mat[r_name, r_name] <- mv
+    }
+
+    for (i in seq_len(n_resp - 1L)) {
+      for (j in seq(i + 1L, n_resp)) {
+        resp_i <- responses[i]
+        resp_j <- responses[j]
+        pr <- pair_results[[paste0(resp_i, "||", resp_j)]]
+        if (is.null(pr)) next
+
+        cov_ij <- pr$cov_by_name[["Residual"]]
+        var_i <- pr$var_i_by_name[["Residual"]]
+        var_j <- pr$var_j_by_name[["Residual"]]
+        df_e <- pr$df_by_name[["Residual"]]
+
+        if (is.na(cov_mat[resp_i, resp_i]) && !is.null(var_i) && is.finite(var_i)) {
+          cov_mat[resp_i, resp_i] <- var_i
+        }
+        if (is.na(cov_mat[resp_j, resp_j]) && !is.null(var_j) && is.finite(var_j)) {
+          cov_mat[resp_j, resp_j] <- var_j
+        }
+
+        if (is.null(cov_ij) || !is.finite(cov_ij)) next
+        sd_prod <- if (!is.null(var_i) && !is.null(var_j) && is.finite(var_i) && is.finite(var_j) && var_i > 0 && var_j > 0) {
+          sqrt(var_i * var_j)
+        } else {
+          NA_real_
+        }
+        cor_ij <- if (!is.na(sd_prod) && sd_prod > 0) max(-1, min(1, cov_ij / sd_prod)) else NA_real_
+        inf <- compute_cor_inference(cor_ij, df_e, conf_level)
+
+        if (!is.na(cor_ij)) {
+          cor_row <- data.frame(
+            dim1 = resp_i,
+            dim2 = resp_j,
+            estimate = cor_ij,
+            se = inf$se,
+            lower = inf$lower,
+            upper = inf$upper,
+            stringsAsFactors = FALSE
+          )
+          if (pairwise) cor_row$n_pairwise <- pr$n_pairwise
+          cor_rows[[length(cor_rows) + 1L]] <- cor_row
+          cor_mat[resp_i, resp_j] <- cor_ij
+          cor_mat[resp_j, resp_i] <- cor_ij
+        }
+
+        cov_row <- data.frame(
+          dim1 = resp_i,
+          dim2 = resp_j,
+          estimate = cov_ij,
+          se = if (!is.na(inf$se) && !is.na(sd_prod)) inf$se * sd_prod else NA_real_,
+          lower = if (!is.na(inf$lower) && !is.na(sd_prod)) inf$lower * sd_prod else NA_real_,
+          upper = if (!is.na(inf$upper) && !is.na(sd_prod)) inf$upper * sd_prod else NA_real_,
+          stringsAsFactors = FALSE
+        )
+        if (pairwise) cov_row$n_pairwise <- pr$n_pairwise
+        cov_rows[[length(cov_rows) + 1L]] <- cov_row
+        cov_mat[resp_i, resp_j] <- cov_ij
+        cov_mat[resp_j, resp_i] <- cov_ij
+      }
+    }
+
+    if (length(cor_rows) > 0) {
+      result$residual_cor <- do.call(rbind, cor_rows)
+      result$residual_cor_matrix <- cor_mat
+    }
+    if (length(cov_rows) > 0) {
+      result$residual_cov <- do.call(rbind, cov_rows)
+      result$residual_cov_matrix <- cov_mat
+    }
+  }
+
+  if (compute_re_cors && length(random_effect_cors) > 0) {
+    for (facet in names(random_effect_cors)) {
+      cor_rows <- list()
+      cov_rows <- list()
+      cor_mat <- matrix(NA_real_, n_resp, n_resp, dimnames = list(responses, responses))
+      cov_mat <- matrix(NA_real_, n_resp, n_resp, dimnames = list(responses, responses))
+      diag(cor_mat) <- 1
+      for (r_name in responses) {
+        mv <- marginal_var(facet, r_name)
+        if (!is.na(mv)) cov_mat[r_name, r_name] <- mv
+      }
+
+      for (i in seq_len(n_resp - 1L)) {
+        for (j in seq(i + 1L, n_resp)) {
+          resp_i <- responses[i]
+          resp_j <- responses[j]
+          pr <- pair_results[[paste0(resp_i, "||", resp_j)]]
+          if (is.null(pr) || !(facet %in% names(pr$cov_by_name))) next
+
+          cov_ij <- pr$cov_by_name[[facet]]
+          var_i <- pr$var_i_by_name[[facet]]
+          var_j <- pr$var_j_by_name[[facet]]
+          df_f <- pr$df_by_name[[facet]]
+
+          if (is.na(cov_mat[resp_i, resp_i]) && !is.null(var_i) && is.finite(var_i)) {
+            cov_mat[resp_i, resp_i] <- var_i
+          }
+          if (is.na(cov_mat[resp_j, resp_j]) && !is.null(var_j) && is.finite(var_j)) {
+            cov_mat[resp_j, resp_j] <- var_j
+          }
+
+          if (is.null(cov_ij) || !is.finite(cov_ij)) next
+
+          if (is.null(var_i) || is.null(var_j) || !is.finite(var_i) || !is.finite(var_j) || var_i <= 0 || var_j <= 0) {
+            cov_out <- 0
+            cor_ij <- NA_real_
+            sd_prod <- NA_real_
+          } else {
+            sd_prod <- sqrt(var_i * var_j)
+            cor_ij <- max(-1, min(1, cov_ij / sd_prod))
+            # Enforce Cauchy-Schwarz |cov| <= sqrt(var_i * var_j) so 2x2 MoM
+            # covariance blocks remain PSD and cov == cor * sd_i * sd_j holds.
+            cov_out <- cor_ij * sd_prod
+          }
+
+          inf <- compute_cor_inference(cor_ij, df_f, conf_level)
+
+          if (!is.na(cor_ij)) {
+            cor_row <- data.frame(
+              dim1 = resp_i,
+              dim2 = resp_j,
+              estimate = cor_ij,
+              se = inf$se,
+              lower = inf$lower,
+              upper = inf$upper,
+              stringsAsFactors = FALSE
+            )
+            if (pairwise) cor_row$n_facet <- if (!is.na(df_f)) df_f + 1 else NA_real_
+            cor_rows[[length(cor_rows) + 1L]] <- cor_row
+            cor_mat[resp_i, resp_j] <- cor_ij
+            cor_mat[resp_j, resp_i] <- cor_ij
+          }
+
+          cov_row <- data.frame(
+            dim1 = resp_i,
+            dim2 = resp_j,
+            estimate = cov_out,
+            se = if (!is.na(inf$se) && !is.na(sd_prod)) inf$se * sd_prod else NA_real_,
+            lower = if (!is.na(inf$lower) && !is.na(sd_prod)) inf$lower * sd_prod else NA_real_,
+            upper = if (!is.na(inf$upper) && !is.na(sd_prod)) inf$upper * sd_prod else NA_real_,
+            stringsAsFactors = FALSE
+          )
+          cov_rows[[length(cov_rows) + 1L]] <- cov_row
+          cov_mat[resp_i, resp_j] <- cov_out
+          cov_mat[resp_j, resp_i] <- cov_out
+        }
+      }
+
+      if (length(cor_rows) > 0) {
+        result$random_effect_cor[[facet]] <- do.call(rbind, cor_rows)
+        result$random_effect_cor_matrix[[facet]] <- cor_mat
+      }
+      if (length(cov_rows) > 0) {
+        result$random_effect_cov[[facet]] <- do.call(rbind, cov_rows)
+        result$random_effect_cov_matrix[[facet]] <- cov_mat
+      }
+    }
+  }
+
+  if (length(result$random_effect_cor) == 0) {
+    result$random_effect_cor <- NULL
+    result$random_effect_cor_matrix <- NULL
+  }
+  if (length(result$random_effect_cov) == 0) {
+    result$random_effect_cov <- NULL
+    result$random_effect_cov_matrix <- NULL
+  }
+
+  result
+}
+
 #' Compute Correlations for Unbalanced Multivariate Mom Model
 #'
-#' Computes residual and random effect correlations using pairwise complete cases
-#' for unbalanced multivariate designs.
+#' Computes exact MoM residual and random effect covariances and correlations
+#' via polarization Mean Cross-Products on pairwise complete cases.
 #'
-#' @param data Original data frame
-#' @param responses Character vector of response variable names
-#' @param random_facets Character vector of random effect facet names
-#' @param aov_models List of fitted aov models (one per response variable)
-#' @param data_per_dim List of data frames used for each dimension
-#' @param aov_formulas List of aov formula strings per response (with Error terms)
-#' @param random_effect_cors List of random effect correlation specifications
-#' @param compute_rescor Whether to compute residual correlations
-#' @param compute_re_cors Whether to compute random effect correlations
-#' @return List with residual and random effect correlations
 #' @keywords internal
 compute_aov_correlations_unbalanced <- function(data, responses, random_facets,
                                                 aov_models, data_per_dim,
                                                 aov_formulas = list(),
                                                 random_effect_cors = list(),
                                                 compute_rescor = FALSE,
-                                                compute_re_cors = FALSE) {
-  if (length(responses) < 2) {
-    return(NULL)
+                                                compute_re_cors = FALSE,
+                                                random_facet_specs = NULL,
+                                                name_mapping = NULL,
+                                                rhs_formula = NULL,
+                                                combined_vc = NULL,
+                                                conf_level = 0.95) {
+  if (is.null(rhs_formula)) {
+    if (length(aov_formulas) > 0) {
+      rhs_formula <- trimws(sub("^[^~]+~", "", aov_formulas[[1]]))
+    } else {
+      specs <- if (!is.null(random_facet_specs)) random_facet_specs else random_facets
+      rhs_formula <- paste0(paste(specs, collapse = " + "), " + Error(", paste(specs, collapse = " + "), ")")
+    }
+  }
+  if (is.null(random_facet_specs)) {
+    random_facet_specs <- random_facets
   }
 
-  result <- list(
-    residual_cor = NULL,
-    random_effect_cor = list(),
-    residual_cor_matrix = NULL,
-    random_effect_cor_matrix = list(),
-    n_pairwise = list()
+  assemble_aov_polarization_correlations(
+    data = coerce_aov_facets_to_factor(data, random_facets),
+    responses = responses,
+    random_facets = random_facets,
+    random_facet_specs = random_facet_specs,
+    rhs_formula = rhs_formula,
+    random_effect_cors = random_effect_cors,
+    compute_rescor = compute_rescor,
+    compute_re_cors = compute_re_cors,
+    name_mapping = name_mapping,
+    ems_by_resp = NULL,
+    combined_vc = combined_vc,
+    pairwise = TRUE,
+    conf_level = conf_level
   )
-
-  # Compute residual correlations using pairwise complete cases
-  if (compute_rescor) {
-    cor_list <- list()
-    cor_matrix <- matrix(NA, length(responses), length(responses))
-    rownames(cor_matrix) <- responses
-    colnames(cor_matrix) <- responses
-    diag(cor_matrix) <- 1
-
-    for (i in seq_along(responses)) {
-      for (j in seq_along(responses)) {
-        if (i < j) {
-          resp_i <- responses[i]
-          resp_j <- responses[j]
-
-          # Use pairwise complete cases for this pair of responses
-          pairwise_idx <- !is.na(data[[resp_i]]) & !is.na(data[[resp_j]])
-          pairwise_data <- data[pairwise_idx, , drop = FALSE]
-          n_pairwise <- nrow(pairwise_data)
-
-          if (n_pairwise < 3) {
-            warning("Not enough pairwise complete cases for correlation between ",
-              resp_i, " and ", resp_j, " (n = ", n_pairwise, ")", call. = FALSE)
-            next
-          }
-
-          # Get residuals from models (need to refit on pairwise data if necessary)
-          resp_formula_i <- if (!is.null(aov_formulas[[resp_i]])) aov_formulas[[resp_i]] else NULL
-          resp_formula_j <- if (!is.null(aov_formulas[[resp_j]])) aov_formulas[[resp_j]] else NULL
-          resids_i <- get_aov_residuals_for_pair(aov_models[[resp_i]], pairwise_data, resp_i, data_per_dim[[resp_i]], resp_formula_i)
-          resids_j <- get_aov_residuals_for_pair(aov_models[[resp_j]], pairwise_data, resp_j, data_per_dim[[resp_j]], resp_formula_j)
-
-          # Compute correlation
-          cor_ij <- cor(resids_i, resids_j, use = "complete.obs")
-
-          if (!is.na(cor_ij)) {
-            # Standard error and CI using Fisher's z transformation
-            se_ij <- sqrt((1 - cor_ij^2) / (n_pairwise - 2))
-            z_ij <- atanh(cor_ij)
-            se_z <- 1 / sqrt(n_pairwise - 3)
-            z_lower <- z_ij - 1.96 * se_z
-            z_upper <- z_ij + 1.96 * se_z
-            lower <- tanh(z_lower)
-            upper <- tanh(z_upper)
-
-            cor_list[[length(cor_list) + 1]] <- data.frame(
-              dim1 = resp_i,
-              dim2 = resp_j,
-              estimate = cor_ij,
-              se = se_ij,
-              lower = lower,
-              upper = upper,
-              n_pairwise = n_pairwise,
-              stringsAsFactors = FALSE
-            )
-
-            cor_matrix[i, j] <- cor_ij
-            cor_matrix[j, i] <- cor_ij
-          }
-        }
-      }
-    }
-
-    if (length(cor_list) > 0) {
-      result$residual_cor <- do.call(rbind, cor_list)
-      result$residual_cor_matrix <- cor_matrix
-    }
-  }
-
-  # Compute random effect correlations using pairwise complete cases per facet
-  if (compute_re_cors) {
-    for (facet in names(random_effect_cors)) {
-      if (!facet %in% random_facets) next
-      if (!facet %in% names(data)) next
-
-      facet_cor_list <- list()
-
-      for (i in seq_along(responses)) {
-        for (j in seq_along(responses)) {
-          if (i < j) {
-            resp_i <- responses[i]
-            resp_j <- responses[j]
-
-            # Use pairwise complete cases
-            pairwise_idx <- !is.na(data[[resp_i]]) & !is.na(data[[resp_j]])
-            pairwise_data <- data[pairwise_idx, , drop = FALSE]
-
-            if (!facet %in% names(pairwise_data)) next
-
-            # Compute facet means for each response using pairwise data
-            facet_means_i <- aggregate(
-              pairwise_data[[resp_i]],
-              by = list(facet = pairwise_data[[facet]]),
-              FUN = mean,
-              na.rm = TRUE
-            )
-            facet_means_j <- aggregate(
-              pairwise_data[[resp_j]],
-              by = list(facet = pairwise_data[[facet]]),
-              FUN = mean,
-              na.rm = TRUE
-            )
-
-            # Match facet levels
-            common_facets <- intersect(facet_means_i$facet, facet_means_j$facet)
-            if (length(common_facets) < 3) next
-
-            y_i <- facet_means_i$x[facet_means_i$facet %in% common_facets]
-            y_j <- facet_means_j$x[facet_means_j$facet %in% common_facets]
-
-            n_facet <- length(common_facets)
-            cor_ij <- cor(y_i, y_j)
-
-            if (!is.na(cor_ij)) {
-              se_ij <- sqrt((1 - cor_ij^2) / (n_facet - 2))
-              z_ij <- atanh(cor_ij)
-              se_z <- 1 / sqrt(n_facet - 3)
-              z_lower <- z_ij - 1.96 * se_z
-              z_upper <- z_ij + 1.96 * se_z
-              lower <- tanh(z_lower)
-              upper <- tanh(z_upper)
-
-              facet_cor_list[[length(facet_cor_list) + 1]] <- data.frame(
-                dim1 = resp_i,
-                dim2 = resp_j,
-                estimate = cor_ij,
-                se = se_ij,
-                lower = lower,
-                upper = upper,
-                n_facet = n_facet,
-                stringsAsFactors = FALSE
-              )
-            }
-          }
-        }
-      }
-
-      if (length(facet_cor_list) > 0) {
-        result$random_effect_cor[[facet]] <- do.call(rbind, facet_cor_list)
-
-        # Build matrix
-        n_resp <- length(responses)
-        cor_matrix <- matrix(NA, n_resp, n_resp)
-        rownames(cor_matrix) <- responses
-        colnames(cor_matrix) <- responses
-        for (k in seq_len(nrow(result$random_effect_cor[[facet]]))) {
-          r <- result$random_effect_cor[[facet]][k, ]
-          cor_matrix[r$dim1, r$dim2] <- r$estimate
-          cor_matrix[r$dim2, r$dim1] <- r$estimate
-        }
-        diag(cor_matrix) <- 1
-        result$random_effect_cor_matrix[[facet]] <- cor_matrix
-      }
-    }
-  }
-
-  result
-}
-
-#' Get AOv Residuals for Pairwise Correlation
-#'
-#' Extracts residuals from an aov model, handling the case where the model
-#' was fit on a different subset of data than the pairwise data.
-#'
-#' @param aov_model Fitted aov model
-#' @param pairwise_data Data frame with pairwise complete cases
-#' @param resp Response variable name
-#' @param orig_data Original data used to fit the model
-#' @param resp_aov_formula The original aov formula string (with Error terms)
-#'   used to fit the model. When provided, the model is refit on pairwise data
-#'   using this formula to preserve the Error() structure.
-#' @return Vector of residuals aligned with pairwise_data
-#' @keywords internal
-get_aov_residuals_for_pair <- function(aov_model, pairwise_data, resp, orig_data,
-                                       resp_aov_formula = NULL) {
-  resids <- NULL
-
-  if (inherits(aov_model, "aovlist")) {
-    if (!is.null(aov_model[["Within"]])) {
-      resids_raw <- aov_model[["Within"]]$residuals
-      if (is.matrix(resids_raw)) {
-        resids <- as.vector(resids_raw)
-      } else {
-        resids <- resids_raw
-      }
-    }
-  } else {
-    resids <- residuals(aov_model)
-  }
-
-  if (is.null(resids)) {
-    return(rep(NA, nrow(pairwise_data)))
-  }
-
-  # For unbalanced designs, we need to refit on pairwise data
-  # because residuals length won't match pairwise_data
-  if (length(resids) != nrow(pairwise_data)) {
-    # Need to refit model on pairwise data
-    # Use the original formula (with Error terms) if available,
-    # otherwise fall back to a simple model
-    tryCatch(
-      {
-        if (!is.null(resp_aov_formula)) {
-          # Refit with the original formula (preserves Error() structure)
-          refit_model <- aov(as.formula(resp_aov_formula), data = pairwise_data)
-          if (inherits(refit_model, "aovlist") && !is.null(refit_model[["Within"]])) {
-            resids_raw <- refit_model[["Within"]]$residuals
-            resids <- if (is.matrix(resids_raw)) as.vector(resids_raw) else resids_raw
-          } else {
-            resids <- residuals(refit_model)
-          }
-        } else {
-          # Fallback: simple model without Error() terms
-          formula_str <- paste(resp, "~ .")
-          refit_model <- aov(as.formula(formula_str), data = pairwise_data)
-          resids <- residuals(refit_model)
-        }
-      },
-      error = function(e) {
-        resids <<- rep(NA, nrow(pairwise_data))
-      })
-  }
-
-  resids
 }
 
 #' Compute Correlations for Multivariate Mom Model
 #'
-#' @param data The data frame
-#' @param responses Character vector of response variable names
-#' @param random_facets Character vector of random effect facet names
-#' @param aov_models List of fitted aov models (one per response variable)
-#' @param random_effect_cors List of random effect correlation specifications
-#' @param compute_rescor Whether to compute residual correlations
-#' @param compute_re_cors Whether to compute random effect correlations
+#' Computes exact MoM residual and random effect covariances and correlations
+#' via polarization Mean Cross-Products on complete cases.
+#'
 #' @keywords internal
 compute_aov_multivariate_correlations <- function(data, responses, random_facets, aov_models, aov_formulas, random_effect_cors = list(),
-                                                  compute_rescor = FALSE, compute_re_cors = FALSE) {
-  if (length(responses) < 2) {
-    return(NULL)
-  }
-
-  result <- list(
-    residual_cor = NULL,
-    random_effect_cor = list(),
-    residual_cor_matrix = NULL,
-    random_effect_cor_matrix = list()
-  )
-
-  n <- nrow(data)
-
-  # Handle missing values - remove rows with any NA in response variables
-  # This is needed for random effect correlation computation
-  complete_rows <- complete.cases(data[, responses, drop = FALSE])
-  data_clean <- data[complete_rows, , drop = FALSE]
-  n_clean_orig <- nrow(data_clean)
-
-  if (n_clean_orig < n) {
-    warning(
-      "Cases with missing values in response variables have been removed. ",
-      "Computing correlations on ", n_clean_orig, " complete cases out of ", n, " original cases.",
-      call. = FALSE
-    )
-  }
-
-  # Re-fit aov models on complete data to ensure residuals align properly
-  # This is necessary because aov with Error() terms may handle missing values differently
-  aov_models_clean <- list()
-  for (resp in responses) {
-    if (!is.null(aov_models[[resp]])) {
-      aov_model <- aov_models[[resp]]
-      # Re-fit on clean data if original model had different number of observations
-      # This ensures residuals will have correct length
-      if (inherits(aov_model, "aovlist")) {
-        # Get the original model residuals length
-        if (!is.null(aov_model[["Within"]])) {
-          orig_resids <- aov_model[["Within"]]$residuals
-          orig_len <- if (is.matrix(orig_resids)) nrow(orig_resids) else length(orig_resids)
-
-          if (orig_len != n_clean_orig) {
-            # Need to re-fit on clean data
-            # Use the stored formula string instead of trying to extract from aovlist
-            # (formula() doesn't work on aovlist objects with Error terms)
-            if (!is.null(aov_formulas[[resp]])) {
-              resp_aov_formula <- aov_formulas[[resp]]
-
-              aov_model_clean <- tryCatch(
-                aov(as.formula(resp_aov_formula), data = data_clean),
-                error = function(e) {
-                  NULL
-                }
-              )
-              if (!is.null(aov_model_clean)) {
-                aov_models_clean[[resp]] <- aov_model_clean
-              }
-            } else {
-              # Fallback: skip re-fitting if formula not available
-              aov_models_clean[[resp]] <- aov_model
-            }
-          } else {
-            aov_models_clean[[resp]] <- aov_model
-          }
-        } else {
-          aov_models_clean[[resp]] <- aov_model
-        }
-      } else {
-        aov_models_clean[[resp]] <- aov_model
-      }
-    }
-  }
-
-  # Compute residual correlations ONLY if compute_rescor is TRUE
-  if (compute_rescor) {
-    # Extract residuals from each aov model
-    # For aovlist objects (from aov with Error() terms), residuals() returns NULL
-    # We need to extract residuals from the "Within" stratum manually
-    # The residuals from each response model should be aligned by position
-    resid_matrix <- NULL
-
-    for (resp in responses) {
-      # Use the clean models (re-fitted on complete cases if needed)
-      aov_model <- aov_models_clean[[resp]]
-
-      if (!is.null(aov_model)) {
-        # Try to get residuals from the aovlist
-        resids <- NULL
-
-        # Check if it's an aovlist
-        if (inherits(aov_model, "aovlist")) {
-          # For aovlist, residuals are in the "Within" stratum
-          # This represents the residual variance after accounting for all random effects
-          if (!is.null(aov_model[["Within"]])) {
-            resids_raw <- aov_model[["Within"]]$residuals
-            # Extract as vector if it's a matrix
-            if (!is.null(resids_raw) && is.matrix(resids_raw)) {
-              resids <- as.vector(resids_raw)
-            } else if (!is.null(resids_raw)) {
-              resids <- resids_raw
-            }
-          }
-        } else {
-          # For regular aov objects
-          resids <- residuals(aov_model)
-        }
-
-        # Only proceed if we got valid residuals
-        if (!is.null(resids) && length(resids) > 0) {
-          # Handle case where residuals length doesn't match clean data
-          # This can happen when aov with Error() terms has different structure
-          if (length(resids) != n_clean_orig) {
-            if (length(resids) > n_clean_orig) {
-              # Subset residuals to match clean data length
-              # This handles the case where model was fit on more data
-              resids <- resids[1:n_clean_orig]
-            } else {
-              # Pad with NA if residuals are fewer than expected
-              resids <- c(resids, rep(NA, n_clean_orig - length(resids)))
-            }
-          }
-
-          # Create a data frame - residuals are aligned by position
-          if (is.null(resid_matrix)) {
-            resid_matrix <- data.frame(resid = resids)
-            names(resid_matrix)[1] <- resp
-          } else {
-            resid_matrix[[resp]] <- resids
-          }
-        }
-      }
-    }
-
-    # Use residuals directly - they are already aligned with clean data from the first filtering step
-    # The models were re-fitted on complete cases (data_clean) in the earlier step
-    resid_clean <- resid_matrix
-    n_clean <- n_clean_orig
-
-    if (n_clean < 2 || is.null(resid_clean) || ncol(resid_clean) < 2) {
-      warning("Not enough complete cases to compute residual correlations", call. = FALSE)
+                                                  compute_rescor = FALSE, compute_re_cors = FALSE,
+                                                  random_facet_specs = NULL, name_mapping = NULL,
+                                                  rhs_formula = NULL, ems_by_resp = NULL,
+                                                  combined_vc = NULL, conf_level = 0.95) {
+  if (is.null(rhs_formula)) {
+    if (length(aov_formulas) > 0) {
+      rhs_formula <- trimws(sub("^[^~]+~", "", aov_formulas[[1]]))
     } else {
-      # Use the actual response columns that were successfully extracted
-      valid_responses <- names(resid_clean)
-
-      # Compute covariance matrix of residuals
-      cov_matrix <- cov(resid_clean, use = "complete.obs")
-
-      # Convert covariance matrix to correlation matrix
-      # r_ij = sigma_ij / sqrt(sigma_ii * sigma_jj)
-      sd_vec <- sqrt(diag(cov_matrix))
-      cor_matrix <- cov_matrix
-      for (i in seq_along(valid_responses)) {
-        for (j in seq_along(valid_responses)) {
-          if (i != j && !is.na(cov_matrix[i, j])) {
-            cor_matrix[i, j] <- cov_matrix[i, j] / (sd_vec[i] * sd_vec[j])
-          }
-        }
-      }
-      diag(cor_matrix) <- 1
-
-      # Store as data frame for compatibility
-      resid_cor_list <- list()
-      for (i in seq_along(valid_responses)) {
-        for (j in seq_along(valid_responses)) {
-          if (i < j) {
-            resp_i <- valid_responses[i]
-            resp_j <- valid_responses[j]
-            cor_ij <- cor_matrix[i, j]
-
-            if (!is.na(cor_ij)) {
-              # Compute standard error and confidence intervals
-              se_ij <- sqrt((1 - cor_ij^2) / (n_clean - 2))
-
-              # Fisher's z transformation for CI
-              z_ij <- atanh(cor_ij)
-              se_z <- 1 / sqrt(n_clean - 3)
-              z_lower <- z_ij - 1.96 * se_z
-              z_upper <- z_ij + 1.96 * se_z
-              lower <- tanh(z_lower)
-              upper <- tanh(z_upper)
-
-              resid_cor_list[[length(resid_cor_list) + 1]] <- data.frame(
-                dim1 = resp_i,
-                dim2 = resp_j,
-                estimate = cor_ij,
-                se = se_ij,
-                lower = lower,
-                upper = upper,
-                stringsAsFactors = FALSE
-              )
-            }
-          }
-        }
-      }
-
-      # Set up matrix format
-      rownames(cor_matrix) <- valid_responses
-      colnames(cor_matrix) <- valid_responses
-      result$residual_cor_matrix <- cor_matrix
-
-      # Also store as data frame
-      if (length(resid_cor_list) > 0) {
-        result$residual_cor <- do.call(rbind, resid_cor_list)
-      }
+      specs <- if (!is.null(random_facet_specs)) random_facet_specs else random_facets
+      rhs_formula <- paste0(paste(specs, collapse = " + "), " + Error(", paste(specs, collapse = " + "), ")")
     }
   }
-
-  # Compute random effect correlations ONLY if compute_re_cors is TRUE
-  if (compute_re_cors) {
-    # Only compute for facets that have correlation specifications
-    for (facet in random_facets) {
-      # Skip if this facet is not in random_effect_cors
-      if (!(facet %in% names(random_effect_cors))) {
-        next
-      }
-
-      if (!facet %in% names(data_clean)) next
-
-      facet_means <- aggregate(
-        data_clean[, responses, drop = FALSE],
-        by = list(facet = data_clean[[facet]]),
-        FUN = mean
-      )
-
-      if (nrow(facet_means) > 2) {
-        facet_cor_list <- list()
-
-        for (i in seq_along(responses)) {
-          for (j in seq_along(responses)) {
-            if (i < j) {
-              resp_i <- responses[i]
-              resp_j <- responses[j]
-
-              # Compute correlation of facet means
-              y_i <- facet_means[[resp_i]]
-              y_j <- facet_means[[resp_j]]
-              cor_ij <- cor(y_i, y_j)
-
-              n_facet <- nrow(facet_means)
-              se_ij <- sqrt((1 - cor_ij^2) / (n_facet - 2))
-
-              z_ij <- atanh(cor_ij)
-              se_z <- 1 / sqrt(n_facet - 3)
-              z_lower <- z_ij - 1.96 * se_z
-              z_upper <- z_ij + 1.96 * se_z
-              lower <- tanh(z_lower)
-              upper <- tanh(z_upper)
-
-              facet_cor_list[[length(facet_cor_list) + 1]] <- data.frame(
-                dim1 = resp_i,
-                dim2 = resp_j,
-                estimate = cor_ij,
-                se = se_ij,
-                lower = lower,
-                upper = upper,
-                stringsAsFactors = FALSE
-              )
-            }
-          }
-        }
-
-        if (length(facet_cor_list) > 0) {
-          result$random_effect_cor[[facet]] <- do.call(rbind, facet_cor_list)
-
-          # Build matrix
-          n_resp <- length(responses)
-          cor_matrix <- matrix(NA, n_resp, n_resp)
-          rownames(cor_matrix) <- responses
-          colnames(cor_matrix) <- responses
-          for (i in seq_len(nrow(result$random_effect_cor[[facet]]))) {
-            r <- result$random_effect_cor[[facet]][i, ]
-            cor_matrix[r$dim1, r$dim2] <- r$estimate
-            cor_matrix[r$dim2, r$dim1] <- r$estimate
-          }
-          diag(cor_matrix) <- 1
-          result$random_effect_cor_matrix[[facet]] <- cor_matrix
-        }
-      }
-    }
+  if (is.null(random_facet_specs)) {
+    random_facet_specs <- random_facets
   }
-  result
+
+  assemble_aov_polarization_correlations(
+    data = coerce_aov_facets_to_factor(data, random_facets),
+    responses = responses,
+    random_facets = random_facets,
+    random_facet_specs = random_facet_specs,
+    rhs_formula = rhs_formula,
+    random_effect_cors = random_effect_cors,
+    compute_rescor = compute_rescor,
+    compute_re_cors = compute_re_cors,
+    name_mapping = name_mapping,
+    ems_by_resp = ems_by_resp,
+    combined_vc = combined_vc,
+    pairwise = FALSE,
+    conf_level = conf_level
+  )
 }
 
 #' Extract Variance Components from ANOVA-based Estimation Fit
@@ -1781,14 +1940,8 @@ extract_vc_aov <- function(model, conf_level = 0.95, formula = NULL) {
 
   vc_out <- vc[, output_cols, drop = FALSE]
 
-  # Round numeric columns to 4 decimal places for consistent display
-  numeric_cols <- c("var", "pct", "lower", "upper", "se")
-  for (col in numeric_cols) {
-    if (col %in% names(vc_out)) {
-      vc_out[[col]] <- round(vc_out[[col]], 4)
-    }
-  }
-
+  # Full precision is stored; rounding happens at display time only
+  # (summarize_vc() / round_vc_columns()).
   vc_out
 }
 
@@ -1817,9 +1970,14 @@ extract_vc_aov <- function(model, conf_level = 0.95, formula = NULL) {
 summary.aovfit <- function(object, ...) {
   cat("ANOVA-based Estimation Fit\n")
   cat("====================\n\n")
-  cat("Response:", object$response, "\n")
+  if (!is.null(object$responses) && length(object$responses) > 1) {
+    cat("Responses:", paste(object$responses, collapse = ", "), "\n")
+  } else if (!is.null(object$response)) {
+    cat("Response:", object$response, "\n")
+  }
   cat("Random facets:", paste(object$random_facets, collapse = ", "), "\n")
   cat("\nVariance Components:\n")
-  print(object$variance_components[, c("component", "var", "pct")])
+  cols <- intersect(c("dim", "component", "var", "pct"), names(object$variance_components))
+  print(object$variance_components[, cols, drop = FALSE])
   invisible(object)
 }

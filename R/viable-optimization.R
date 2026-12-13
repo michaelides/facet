@@ -47,7 +47,7 @@ extract_variance_matrices <- function(dstudy_obj, use_posterior_mean = TRUE) {
   universe_spec <- dstudy_obj$universe
   object_spec <- dstudy_obj$object
   if (isTRUE(dstudy_obj$is_sweep)) {
-    n <- as.list(gstudy_obj$facet_n)
+    n <- extract_sample_sizes(gstudy_obj)
   } else {
     n <- dstudy_obj$n
   }
@@ -59,7 +59,9 @@ extract_variance_matrices <- function(dstudy_obj, use_posterior_mean = TRUE) {
   }
   scale_factors <- compute_scale_factors_for_viable(
     components, n, universe_spec, object_spec,
-    residual_is = residual_for_scale
+    residual_is = residual_for_scale, aggregation = dstudy_obj$aggregation,
+    facet_n = unlist(extract_sample_sizes(gstudy_obj)), dimensions = dimensions,
+    n_per_dim = dstudy_obj$n_per_dim, nested_info = extract_nested_info(gstudy_obj)
   )
 
   if (use_posterior_mean) {
@@ -76,48 +78,71 @@ extract_variance_matrices <- function(dstudy_obj, use_posterior_mean = TRUE) {
     Sigma_delta_abs <- matrix(0, k, k)
     rownames(Sigma_delta_abs) <- colnames(Sigma_delta_abs) <- dimensions
 
+    # Single classification used for BOTH the diagonal and the off-diagonal
+    # accumulation, so the two can never drift apart (they did: error
+    # covariances were previously dropped, leaving the optimizer solving an
+    # independence-of-errors problem while the reported metrics used the
+    # covariances).
+    classification <- classify_error_components(components, universe_spec, dstudy_obj$error,
+      parse_specification(dstudy_obj$aggregation))
+    is_relative_error <- function(comp) classification$is_relative_error[match(comp, components)]
+    is_absolute_error <- function(comp) classification$is_absolute_error[match(comp, components)]
+
     for (i in seq_along(dimensions)) {
       d <- dimensions[i]
 
       for (comp in components) {
         sf <- scale_factors[[comp]]
+        if (length(sf) > 1) sf <- sf[[d]]
         vc_scaled <- vc_means[[d]][comp] / sf
 
         if (comp %in% universe_spec) {
           Sigma_tau[i, i] <- Sigma_tau[i, i] + vc_scaled
         } else {
-          is_rel <- comp == "Residual" || grepl("^Residual", comp) || {
-            facets <- parse_component_facets(comp)
-            any(universe_spec %in% facets)
-          }
-          if (is_rel) {
+          if (is_relative_error(comp)) {
             Sigma_delta_rel[i, i] <- Sigma_delta_rel[i, i] + vc_scaled
           }
-          Sigma_delta_abs[i, i] <- Sigma_delta_abs[i, i] + vc_scaled
+          if (is_absolute_error(comp)) Sigma_delta_abs[i, i] <- Sigma_delta_abs[i, i] + vc_scaled
         }
       }
     }
 
-    if (!is.null(cov_draws)) {
+    if (!is.null(cov_draws) && length(dimensions) > 1) {
       for (comp in components) {
-        if (comp %in% universe_spec) {
-          cov_list <- NULL
-          if (comp == "Residual" || grepl("^Residual", comp)) {
-            cov_list <- cov_draws$residual
-          } else if (!is.null(cov_draws$random_effect) && comp %in% names(cov_draws$random_effect)) {
-            cov_list <- cov_draws$random_effect[[comp]]
-          }
+        cov_list <- NULL
+        if (comp == "Residual" || grepl("^Residual", comp)) {
+          cov_list <- cov_draws$residual
+        } else if (!is.null(cov_draws$random_effect) && comp %in% names(cov_draws$random_effect)) {
+          cov_list <- cov_draws$random_effect[[comp]]
+        }
 
-          if (!is.null(cov_list)) {
-            n_dims <- length(dimensions)
-            for (a in seq_len(n_dims - 1)) {
-              for (b in seq(a + 1, n_dims)) {
-                pair_draws <- resolve_cov_draws(cov_list, dimensions[a], dimensions[b])
-                if (!is.null(pair_draws)) {
-                  cov_mean <- mean(pair_draws, na.rm = TRUE) / scale_factors[[comp]]
-                  Sigma_tau[a, b] <- Sigma_tau[a, b] + cov_mean
-                  Sigma_tau[b, a] <- Sigma_tau[b, a] + cov_mean
-                }
+        if (is.null(cov_list) || length(cov_list) == 0) next
+
+        is_universe <- comp %in% universe_spec
+        is_rel <- !is_universe && is_relative_error(comp)
+        sf <- scale_factors[[comp]]
+
+        n_dims <- length(dimensions)
+        for (a in seq_len(n_dims - 1)) {
+          for (b in seq(a + 1, n_dims)) {
+            pair_draws <- resolve_cov_draws(cov_list, dimensions[a], dimensions[b])
+            if (is.null(pair_draws)) next
+
+            divisor <- if (length(sf) > 1) sqrt(sf[[dimensions[a]]] * sf[[dimensions[b]]]) else sf
+            cov_mean <- mean(pair_draws, na.rm = TRUE) / divisor
+            if (!is.finite(cov_mean)) next
+
+            if (is_universe) {
+              Sigma_tau[a, b] <- Sigma_tau[a, b] + cov_mean
+              Sigma_tau[b, a] <- Sigma_tau[b, a] + cov_mean
+            } else {
+              if (is_rel) {
+                Sigma_delta_rel[a, b] <- Sigma_delta_rel[a, b] + cov_mean
+                Sigma_delta_rel[b, a] <- Sigma_delta_rel[b, a] + cov_mean
+              }
+              if (is_absolute_error(comp)) {
+                Sigma_delta_abs[a, b] <- Sigma_delta_abs[a, b] + cov_mean
+                Sigma_delta_abs[b, a] <- Sigma_delta_abs[b, a] + cov_mean
               }
             }
           }
@@ -143,8 +168,10 @@ extract_variance_matrices <- function(dstudy_obj, use_posterior_mean = TRUE) {
 
 #' Solve Generalized Eigenvalue Problem for Composite Optimization
 #'
-#' Finds optimal weights that maximize composite reliability by solving
-#' the generalized eigenvalue problem: Sigma_tau * w = lambda * Sigma_total * w
+#' Maximizes composite reliability with nonnegative weights summing to one.
+#' A same-sign leading generalized eigenvector is feasible directly. Otherwise
+#' all active supports are searched (up to 10 dimensions), including boundary
+#' solutions; mixed-sign eigenvectors are never converted with elementwise abs().
 #'
 #' @param Sigma_tau Universe score variance-covariance matrix
 #' @param Sigma_total Total variance-covariance matrix (Sigma_tau + Sigma_delta)
@@ -155,73 +182,75 @@ extract_variance_matrices <- function(dstudy_obj, use_posterior_mean = TRUE) {
 #' @keywords internal
 solve_generalized_eigenvalue <- function(Sigma_tau, Sigma_total, dimensions) {
   k <- length(dimensions)
-
-  cond_number <- tryCatch(
-    rcond(Sigma_total),
-    error = function(e) 1e-10
-  )
-
-  if (is.na(cond_number) || cond_number < 1e-10) {
-    eps <- 1e-6 * mean(diag(Sigma_total))
-    Sigma_total <- Sigma_total + diag(eps, k)
+  if (k < 1 || !is.matrix(Sigma_tau) || !is.matrix(Sigma_total) ||
+      !all(dim(Sigma_tau) == c(k, k)) || !all(dim(Sigma_total) == c(k, k)) ||
+      any(!is.finite(Sigma_tau)) || any(!is.finite(Sigma_total))) {
+    stop("Covariance matrices must be finite and match dimensions.", call. = FALSE)
   }
-
-  use_geigen <- requireNamespace("geigen", quietly = TRUE)
-
-  if (use_geigen) {
-    eig <- tryCatch(
-      geigen::geigen(Sigma_tau, Sigma_total),
-      error = function(e) NULL
-    )
-
-    if (!is.null(eig) && !is.null(eig$values)) {
-      valid_idx <- which(is.finite(eig$values) & eig$values > 0)
-      if (length(valid_idx) > 0) {
-        idx <- valid_idx[which.max(eig$values[valid_idx])]
-        w_raw <- eig$vectors[, idx]
-        w_optimal <- abs(w_raw) / sum(abs(w_raw))
-        names(w_optimal) <- dimensions
-        return(list(
-          weights = w_optimal,
-          eigenvalue = eig$values[idx],
-          method = "geigen"
-        ))
+  original_total <- Sigma_total
+  condition <- rcond(Sigma_total)
+  if (!is.finite(condition) || condition < 1e-10) {
+    ridge <- 1e-8 * max(abs(diag(Sigma_total)), .Machine$double.eps)
+    Sigma_total <- Sigma_total + diag(ridge, k)
+  }
+  eigensystem <- function(support) {
+    a <- Sigma_tau[support, support, drop = FALSE]
+    b <- Sigma_total[support, support, drop = FALSE]
+    eigen(solve(b, a), symmetric = FALSE)
+  }
+  feasible <- function(v) {
+    if (any(abs(Im(v)) > 1e-10)) return(NULL)
+    v <- Re(v)
+    if (all(v <= 1e-10)) v <- -v
+    if (any(v < -1e-10) || sum(v) <= 0) return(NULL)
+    v <- pmax(v, 0)
+    v / sum(v)
+  }
+  attained <- function(w) {
+    denominator <- as.numeric(t(w) %*% original_total %*% w)
+    if (!is.finite(denominator) || denominator <= 0) return(NA_real_)
+    as.numeric(t(w) %*% Sigma_tau %*% w) / denominator
+  }
+  full <- eigensystem(seq_len(k))
+  valid <- which(is.finite(Re(full$values)) & abs(Im(full$values)) < 1e-10)
+  if (length(valid)) {
+    leading <- valid[which.max(Re(full$values[valid]))]
+    w <- feasible(full$vectors[, leading])
+    if (!is.null(w) && is.finite(attained(w))) {
+      return(list(weights = stats::setNames(w, dimensions), eigenvalue = attained(w), method = "eigen"))
+    }
+  }
+  if (k > 10) {
+    stop("Mixed-sign composite solutions require a nonnegative support search, limited to 10 dimensions. ",
+      "Reduce the number of dimensions rather than using clipped eigenvectors.", call. = FALSE)
+  }
+  best <- rep(1 / k, k)
+  best_value <- attained(best)
+  if (!is.finite(best_value)) best_value <- -Inf
+  # At an optimum, the positive-weight support satisfies its generalized
+  # eigenproblem. Enumerating all supports also includes every vertex/edge.
+  for (size in seq_len(k)) {
+    for (support in utils::combn(seq_len(k), size, simplify = FALSE)) {
+      eig <- eigensystem(support)
+      for (j in seq_along(eig$values)) {
+        candidate <- feasible(eig$vectors[, j])
+        if (is.null(candidate)) next
+        w <- numeric(k)
+        w[support] <- candidate
+        value <- attained(w)
+        if (is.finite(value) && value > best_value) {
+          best <- w
+          best_value <- value
+        }
       }
     }
   }
-
-  ratio_matrix <- tryCatch(
-    solve(Sigma_total) %*% Sigma_tau,
-    error = function(e) {
-      Sigma_total_inv <- MASS::ginv(Sigma_total)
-      Sigma_total_inv %*% Sigma_tau
-    }
-  )
-
-  eig <- eigen(ratio_matrix, symmetric = FALSE)
-
-  real_eigenvalues <- Re(eig$values)
-  valid_idx <- which(is.finite(real_eigenvalues) & real_eigenvalues > 0)
-
-  if (length(valid_idx) == 0) {
-    warning("No positive eigenvalues found, using equal weights", call. = FALSE)
-    return(list(
-      weights = setNames(rep(1 / k, k), dimensions),
-      eigenvalue = NA_real_,
-      method = "fallback"
-    ))
+  if (!is.finite(best_value)) {
+    warning("Composite reliability is undefined for the supplied covariance matrices.", call. = FALSE)
+    best_value <- NA_real_
   }
-
-  idx <- valid_idx[which.max(real_eigenvalues[valid_idx])]
-  w_raw <- Re(eig$vectors[, idx])
-  w_optimal <- abs(w_raw) / sum(abs(w_raw))
-  names(w_optimal) <- dimensions
-
-  list(
-    weights = w_optimal,
-    eigenvalue = real_eigenvalues[idx],
-    method = "eigen_fallback"
-  )
+  list(weights = stats::setNames(best, dimensions), eigenvalue = best_value,
+    method = "nonnegative_support_eigen")
 }
 
 #' Compute VAR for Given Weights
@@ -233,16 +262,29 @@ solve_generalized_eigenvalue <- function(Sigma_tau, Sigma_total, dimensions) {
 #' @param dstudy_obj A dstudy object
 #' @param type "rel" for var_rel or "abs" for var_abs
 #'
-#' @return Named vector of VAR values for each subscale
+#' @return Named vector of VAR values, one entry per subscale (dimension).
+#'   The "Composite" row returned by `recalculate_var_with_weights()` is
+#'   **excluded**: the composite's VAR is the composite predicted from itself,
+#'   so it is fixed at 1 by definition and carries no information about the
+#'   weights. Leaving it in pins objectives such as `min(VAR)` at 1 and makes
+#'   viability tests (`all(VAR > 1)`) unsatisfiable. Selection is by dimension
+#'   name rather than by dropping the literal "Composite", so a user dimension
+#'   named "Composite" is not silently discarded.
 #'
 #' @keywords internal
 compute_var_for_weights <- function(weights, dstudy_obj, type = "rel") {
+  dimensions <- dstudy_obj$gstudy$dimensions
+  # optim() supplies an unnamed softmax vector in dimension order. The
+  # recalculation path indexes by name, so preserve that identity explicitly.
+  if (is.null(names(weights))) {
+    names(weights) <- dimensions
+  }
   weights <- weights / sum(weights)
 
   result <- recalculate_var_with_weights(
     dstudy_obj = dstudy_obj,
     weights = weights,
-    dims = dstudy_obj$gstudy$dimensions,
+    dims = dimensions,
     ci = NULL,
     probs = c(0.025, 0.975),
     n = NULL
@@ -252,7 +294,7 @@ compute_var_for_weights <- function(weights, dstudy_obj, type = "rel") {
   var_values <- result[[var_col]]
   names(var_values) <- result$dim
 
-  var_values
+  var_values[dimensions]
 }
 
 #' Softmax Transformation for Unconstrained Optimization
@@ -297,8 +339,8 @@ generate_weight_grid <- function(k, resolution = 0.1, min_weight = 0.01) {
       w2 = seq(min_weight, max_w2, by = resolution)
     )
     grid <- grid %>%
-      dplyr::filter(w1 + w2 <= 1 - min_weight) %>%
-      dplyr::mutate(w3 = 1 - w1 - w2)
+      dplyr::filter(.data$w1 + .data$w2 <= 1 - min_weight) %>%
+      dplyr::mutate(w3 = 1 - .data$w1 - .data$w2)
 
     return(grid)
   }
@@ -364,6 +406,13 @@ optimize_composite_weights_internal <- function(dstudy_obj, optimize_target = "r
   delta_mat <- matrix(w_optimal, nrow = 1) %*% Sigma_error %*% matrix(w_optimal, ncol = 1)
 
   composite_reliability <- as.numeric(w_mat / (w_mat + delta_mat))
+  w_norm_sq <- sum(w_optimal^2)
+  tr_tau <- sum(diag(matrices$Sigma_tau))
+  explained_variance <- if (is.finite(w_norm_sq) && w_norm_sq > 0 && is.finite(tr_tau) && tr_tau > 0) {
+    as.numeric(w_mat) / (w_norm_sq * tr_tau)
+  } else {
+    NA_real_
+  }
 
   list(
     method = "composite",
@@ -372,7 +421,7 @@ optimize_composite_weights_internal <- function(dstudy_obj, optimize_target = "r
     metrics = metrics,
     composite_reliability = composite_reliability,
     eigenvalue = result$eigenvalue,
-    explained_variance = result$eigenvalue / sum(diag(matrices$Sigma_tau))
+    explained_variance = explained_variance
   )
 }
 
@@ -402,16 +451,12 @@ optimize_subscale_weights_internal <- function(dstudy_obj, subscale = NULL, opti
 
     init_params <- rep(0, k)
 
-    opt_result <- tryCatch(
-      optim(
-        par = init_params,
-        fn = obj_fn,
-        method = "BFGS",
-        control = list(maxit = 1000)
-      ),
-      error = function(e) {
-        list(par = rep(0, k), value = -1)
-      }
+    # Do not report a failed objective as a successful equal-weight solution.
+    opt_result <- optim(
+      par = init_params,
+      fn = obj_fn,
+      method = "BFGS",
+      control = list(maxit = 1000)
     )
 
     w_optimal <- softmax_transform(opt_result$par)
@@ -434,16 +479,11 @@ optimize_subscale_weights_internal <- function(dstudy_obj, subscale = NULL, opti
 
   init_params <- rep(0, k)
 
-  minimax_result <- tryCatch(
-    optim(
-      par = init_params,
-      fn = minimax_fn,
-      method = "BFGS",
-      control = list(maxit = 1000)
-    ),
-    error = function(e) {
-      list(par = rep(0, k), value = -1)
-    }
+  minimax_result <- optim(
+    par = init_params,
+    fn = minimax_fn,
+    method = "BFGS",
+    control = list(maxit = 1000)
   )
 
   minimax_weights <- softmax_transform(minimax_result$par)
@@ -564,6 +604,11 @@ optimize_tuning_weights_internal <- function(dstudy_obj, grid_resolution = 0.1, 
     var_values <- metrics[[var_col]]
     names(var_values) <- metrics$dim
 
+    # Keep per-dimension VARs only. The "Composite" row is fixed at 1 by
+    # definition (composite predicted from itself), so including it would pin
+    # min_VAR at 1 and make all_viable permanently FALSE.
+    var_values <- var_values[dimensions]
+
     out <- as.list(c(var_values, min_VAR = min(var_values)))
     out$all_viable <- all(var_values > 1)
     out
@@ -573,15 +618,15 @@ optimize_tuning_weights_internal <- function(dstudy_obj, grid_resolution = 0.1, 
 
   grid <- dplyr::bind_cols(grid, grid_results_df)
 
-  viable_solutions <- grid %>% dplyr::filter(all_viable)
+  viable_solutions <- grid %>% dplyr::filter(.data$all_viable)
 
   if (nrow(viable_solutions) > 0) {
     best <- viable_solutions %>%
-      dplyr::arrange(dplyr::desc(min_VAR)) %>%
+      dplyr::arrange(dplyr::desc(.data$min_VAR)) %>%
       dplyr::slice(1)
   } else {
     best <- grid %>%
-      dplyr::arrange(dplyr::desc(min_VAR)) %>%
+      dplyr::arrange(dplyr::desc(.data$min_VAR)) %>%
       dplyr::slice(1)
   }
 

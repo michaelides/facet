@@ -12,6 +12,7 @@ gstudy(
   nested = NULL,
   unbalanced = FALSE,
   ci_method = c("none", "profile", "boot"),
+  conf_level = 0.95,
   nsim = 1000,
   boot.type = c("perc", "basic", "norm"),
   prior = NULL,
@@ -35,7 +36,10 @@ For multivariate models, use brms syntax: \code{brms::mvbind(y1, y2) ~ (1|person
 \item{nested}{Optional named list specifying nesting relationships.
 Names are nested facets and values are nesting facets.
 For example, \code{list(task = "rater")} means task is nested within rater.
-If NULL (default), nesting is auto-detected from the data structure.
+If NULL (default), nesting is auto-detected from the data structure and
+stored in \code{sample_size_info$nested}. In subsequent \code{\link[=dstudy]{dstudy()}} calls, sample
+sizes \code{n} for nested facets are interpreted as levels per nesting unit
+(Brennan's \eqn{n'}), and omitted \code{n} defaults to \code{harmonic_mean_per_group}.
 For the aov estimator, this is used by \code{\link[=adapt_aov_formula]{adapt_aov_formula()}} to rewrite
 the aov Error() decomposition so designs with nested facets (e.g. the
 brennan dataset, where Rater is nested within Task) fit without spurious
@@ -59,6 +63,10 @@ multivariate models).
 for the lme4 estimator. One of "none" (default, no CIs), "profile" (more accurate,
 slower), or "boot" (bootstrap, most accurate, slowest).
 Only applicable for lme4 estimator; brms and aov provide CIs automatically.}
+
+\item{conf_level}{Numeric confidence/credible interval level in (0, 1) (default 0.95).
+Passed to \code{lme4} profile/bootstrap intervals, \code{aov} Satterthwaite intervals,
+and \code{brms} posterior credible intervals.}
 
 \item{nsim}{Integer: number of bootstrap simulations (only for ci_method = "boot").
 Default is 1000.}
@@ -149,11 +157,19 @@ g_bayes_prior <- gstudy(Score ~ (1 | Person) + (1 | Task) + (1 | Rater) +
 )
 
 # Multivariate G-study (automatically uses brms)
-# Formatting data for multivariate example
-b_wide <- tidyr::pivot_wider(brennan, names_from = Task, values_from = Score,
-  names_prefix = "Task")
-g_multi <- gstudy(brms::mvbind(Task1, Task2) ~ (1 | Person) + (1 | Rater),
-  data = b_wide,
+# Simulate complete wide-format multivariate data (two correlated dimensions)
+mv_sim <- simulate_gtheory_data(
+  facets = list(Person = 15, Rater = 4),
+  vc = list(Person = 1.2, Rater = 0.3),
+  sd_residual = 0.8,
+  multivariate = TRUE,
+  n_dims = 2,
+  dim_names = c("Dim1", "Dim2"),
+  re_cor = list(Person = matrix(c(1, 0.6, 0.6, 1), 2, 2)),
+  seed = 42
+)
+g_multi <- gstudy(brms::mvbind(Dim1, Dim2) ~ (1 | p | Person) + (1 | Rater),
+  data = mv_sim,
   iter = 2000, cores = 4, refresh = 1000
 )
 }

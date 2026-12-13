@@ -4,7 +4,7 @@
 \alias{extract_covariances_brms}
 \title{Extract Covariances from brms Multivariate Model}
 \usage{
-extract_covariances_brms(model)
+extract_covariances_brms(model, conf_level = 0.95)
 }
 \arguments{
 \item{model}{A brmsfit object from a multivariate model.}

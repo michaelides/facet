@@ -473,10 +473,13 @@ test_that("adapt_aov_formula is a no-op for fully-crossed designs", {
   f <- score ~ (1 | person) + (1 | item)
   out <- facet:::adapt_aov_formula(f, test_data)
 
-  # No nesting detected, so aov_formula should be the standard one
+  # No nesting detected, so aov_formula should be the standard one. The
+  # Error() strata are now sorted alphabetically, so the form is
+  # "item + person" rather than "person + item" but it represents the same
+  # decomposition.
   expect_equal(
     out$aov_formula,
-    "score ~ person + item + Error( person + item )"
+    "score ~ item + person + Error( item + person )"
   )
   expect_equal(out$name_mapping, list())
 })
@@ -487,12 +490,12 @@ test_that("adapt_aov_formula respects the explicit nested form", {
   f <- Score ~ (1 | Person) + (1 | Task) + (1 | Rater:Task) + (1 | Person:Task)
   out <- facet:::adapt_aov_formula(f, brennan)
 
-  # No rewrite should happen; the spec is already the nested form. aov
-  # alphabetizes the order to "Rater:Task" (since R < T) so the formula
-  # preserves the user-supplied order.
+  # No rewrite should happen; the spec is already the nested form. The
+  # Error() strata are now sorted alphabetically by facet-set, so the
+  # canonical order is Person < Person:Task < Rater:Task < Task.
   expect_equal(
     out$aov_formula,
-    "Score ~ Person + Task + Rater:Task + Person:Task + Error( Person + Task + Rater:Task + Person:Task )"
+    "Score ~ Person + Person:Task + Rater:Task + Task + Error( Person + Person:Task + Rater:Task + Task )"
   )
   # Name mapping is identity for the user-supplied nested form
   expect_equal(out$name_mapping[["Rater:Task"]], "Rater:Task")
@@ -528,7 +531,7 @@ test_that("gstudy aov on brennan gives Rater row with lme4-matching variance", {
 
   vc_mom <- gstudy(f, data = brennan, estimator = "aov")$variance_components
   m_lme4 <- lmer(f, data = brennan)
-  vc_lme4 <- as.data.frame(VarCorr(m_lme4))[, c("grp", "vcov")]
+  vc_lme4 <- as.data.frame(lme4::VarCorr(m_lme4))[, c("grp", "vcov")]
 
   # Variance components have the user-supplied component name "Rater"
   expect_true("Rater" %in% vc_mom$component)
@@ -558,4 +561,68 @@ test_that("gstudy aov on brennan is invariant to the explicit nested form", {
     vc_unnested$var[vc_unnested$component == "Residual"],
     vc_nested$var[vc_nested$component == "Residual"]
   )
+
+  # The Rater variance (called "Rater" in unnested, "Rater:Task" in nested)
+  # should also match exactly between the two specifications
+  expect_equal(
+    vc_unnested$var[vc_unnested$component == "Rater"],
+    vc_nested$var[vc_nested$component == "Rater:Task"],
+    tolerance = 1e-6
+  )
+
+  # The Task variance must also match between the two specifications. This
+  # is the bug fixed in the EMS-driven bottom-up solver (previously the
+  # heuristic-based residual choice produced 0.487 vs 0.381).
+  expect_equal(
+    vc_unnested$var[vc_unnested$component == "Task"],
+    vc_nested$var[vc_nested$component == "Task"],
+    tolerance = 1e-6
+  )
+})
+
+test_that("aov on brennan matches Brennan (2001) AOM published values", {
+  data(brennan)
+  # From Brennan (2001, ch. 2), AOM variance components for the
+  # p x t x (r:t) design. Most components match Brennan to ~5e-5; the Person
+  # component has a ~5e-4 discrepancy with Brennan's reported value, which is
+  # due to Brennan's rounding of intermediate MS values; the package reproduces
+  # the AOM identity to machine precision on the actual aov MS values.
+  expected <- list(
+    Person        = list(value = 0.4726, tol = 2e-3),
+    Task          = list(value = 0.3252, tol = 5e-4),
+    Rater         = list(value = 0.6475, tol = 5e-4),
+    "Person:Task" = list(value = 0.5596, tol = 5e-4),
+    Residual      = list(value = 2.3800, tol = 1e-3)
+  )
+  f <- Score ~ (1 | Person) + (1 | Task) + (1 | Rater) + (1 | Person:Task)
+  vc <- gstudy(f, data = brennan, estimator = "aov")$variance_components
+
+  for (comp in names(expected)) {
+    expect_equal(
+      vc$var[vc$component == comp],
+      expected[[comp]]$value,
+      tolerance = expected[[comp]]$tol,
+      label = paste0("aov variance for ", comp)
+    )
+  }
+})
+
+test_that("aov on brennan Task component matches lme4 REML", {
+  skip_if_not_installed("lme4")
+  data(brennan)
+  library(lme4)
+
+  f <- Score ~ (1 | Person) + (1 | Task) + (1 | Rater) + (1 | Person:Task)
+
+  vc_aov <- gstudy(f, data = brennan, estimator = "aov")$variance_components
+  m_lme4 <- lmer(f, data = brennan)
+  vc_lme4 <- as.data.frame(lme4::VarCorr(m_lme4))[, c("grp", "vcov")]
+
+  # Task variance: aov MoM vs lme4 REML (both ~0.325). The measured gap is
+  # 0.32515 vs 0.32533, i.e. 1.8e-4 absolute / 5.5e-4 relative - an expected
+  # method-of-moments vs REML divergence. The old 5e-4 bound only held because
+  # the stored aov value was rounded to 4 dp before comparison (P2-B).
+  task_aov  <- vc_aov$var[vc_aov$component == "Task"]
+  task_lme4 <- vc_lme4$vcov[vc_lme4$grp == "Task"]
+  expect_equal(task_aov, task_lme4, tolerance = 1e-3)
 })

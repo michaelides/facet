@@ -120,17 +120,19 @@ expect_equal(result$object, "person")
 })
 
 test_that("gstudy correctly identifies object of measurement with double-bar syntax", {
-skip_if_not_installed("brms")
-result <- gstudy(score ~ (1 | cor_p | person) + (1 | rater), data = test_data, estimator = "brms")
-expect_equal(result$object, "person")
+  skip_if_not_installed("brms")
+  skip_on_cran()
+  result <- gstudy(score ~ (1 | cor_p | person) + (1 | rater), data = test_data, estimator = "brms")
+  expect_equal(result$object, "person")
 })
 
 test_that("gstudy extracts correct facets with double-bar syntax", {
-skip_if_not_installed("brms")
-result <- gstudy(score ~ (1 | cor_p | person) + (1 | rater), data = test_data, estimator = "brms")
-expect_true("person" %in% result$facets)
-expect_true("rater" %in% result$facets)
-expect_false("cor_p" %in% result$facets)
+  skip_if_not_installed("brms")
+  skip_on_cran()
+  result <- gstudy(score ~ (1 | cor_p | person) + (1 | rater), data = test_data, estimator = "brms")
+  expect_true("person" %in% result$facets)
+  expect_true("rater" %in% result$facets)
+  expect_false("cor_p" %in% result$facets)
 })
 
 # =============================================================================
@@ -177,6 +179,7 @@ test_that("VarCorr.gstudy works with lme4 estimator", {
 
 test_that("VarCorr.gstudy works with univariate brms estimator", {
   skip_if_not_installed("brms")
+  skip_on_cran()
   result <- gstudy(score ~ (1 | person) + (1 | item), data = test_data, estimator = "brms", chains = 1, iter = 500)
   vc <- VarCorr.gstudy(result)
   expect_type(vc, "list")
@@ -184,6 +187,7 @@ test_that("VarCorr.gstudy works with univariate brms estimator", {
 
 test_that("VarCorr.gstudy works with multivariate brms estimator", {
   skip_if_not_installed("brms")
+  skip_on_cran()
   test_data_mv <- data.frame(
     score1 = rnorm(100),
     score2 = rnorm(100),
@@ -192,11 +196,11 @@ test_that("VarCorr.gstudy works with multivariate brms estimator", {
   )
   result <- gstudy(mvbind(score1, score2) ~ (1 | person) + (1 | item), 
                    data = test_data_mv, estimator = "brms", chains = 1, iter = 500)
-  vc <- VarCorr.gstudy(result)
+  vc <- VarCorr(result)
   expect_type(vc, "list")
-  expect_true(length(vc) == 2)
-  expect_true("score1" %in% names(vc))
-  expect_true("score2" %in% names(vc))
+  expect_true("person" %in% names(vc))
+  expect_true("item" %in% names(vc))
+  expect_true("residual__" %in% names(vc))
 })
 
 test_that("VarCorr.gstudy fails with non-gstudy object", {
@@ -333,6 +337,7 @@ test_that("unbalanced = TRUE warns for univariate models", {
 
 test_that("unbalanced = TRUE warns for brms estimator", {
   skip_if_not_installed("brms")
+  skip_on_cran()
   
   test_data <- data.frame(
     y1 = rnorm(50),
@@ -359,7 +364,7 @@ test_that("unbalanced = TRUE errors for lme4 multivariate", {
   expect_error(
     gstudy(mvbind(y1, y2) ~ (1 | person), data = test_data,
            estimator = "lme4", unbalanced = TRUE),
-    "Multivariate models are not supported by lme4"
+    "require brms"
   )
 })
 
@@ -418,17 +423,54 @@ test_that("fit_aov_multivariate_unbalanced returns correct structure", {
 # 4-decimal-point display tests
 # =============================================================================
 
-test_that("gstudy variance components are stored at 4 decimal places by default", {
+test_that("gstudy stores variance components at full precision (P2-B)", {
   skip_if_not_installed("lme4")
-  g <- gstudy(score ~ (1 | person) + (1 | rater), data = test_data)
+  # Small measurement scale: 4 dp rounding used to zero these components
+  # outright, which collapsed phi onto g. Stored values must keep full
+  # precision; rounding is a display concern only.
+  set.seed(11)
+  np <- 40; ni <- 6
+  pe <- rnorm(np, 0, 1.4); ie <- rnorm(ni, 0, 0.55)
+  small <- expand.grid(person = factor(seq_len(np)), item = factor(seq_len(ni)))
+  small$score <- (pe[as.integer(small$person)] + ie[as.integer(small$item)] +
+                    rnorm(nrow(small), 0, 0.9)) * 0.01
 
+  g <- suppressWarnings(gstudy(score ~ (1 | person) + (1 | item), data = small))
   vc <- g$variance_components
-  expect_true("var" %in% names(vc))
-  expect_true("pct" %in% names(vc))
+  expect_true(all(c("var", "pct") %in% names(vc)))
 
-  # Stored at 4 dp (allowing for floating point error of 1e-6)
-  expect_true(all(abs(vc$var - round(vc$var, 4)) < 1e-6, na.rm = TRUE))
-  expect_true(all(abs(vc$pct - round(vc$pct, 4)) < 1e-6, na.rm = TRUE))
+  # Components survive at their true magnitude instead of rounding to 0 / 1e-04
+  expect_true(any(abs(vc$var - round(vc$var, 4)) > 1e-6, na.rm = TRUE))
+  expect_true(all(vc$var[vc$component != "Residual"] > 0))
+
+  # ... while the display paths still round to 4 dp
+  tidied <- tidy(g)
+  expect_true(all(abs(tidied$var - round(tidied$var, 4)) < 1e-6, na.rm = TRUE))
+})
+
+test_that("g and phi are invariant to the scale of the response (P2-B)", {
+  skip_if_not_installed("lme4")
+  # g and phi are ratios of variances, so rescaling the response must not move
+  # them. Rounding stored components to 4 dp broke this: at scale 0.01 every
+  # component collapsed to 1e-04 / 0 and g fell from 0.9006 to 0.8571.
+  set.seed(11)
+  np <- 40; ni <- 6
+  pe <- rnorm(np, 0, 1.4); ie <- rnorm(ni, 0, 0.55)
+  base <- expand.grid(person = factor(seq_len(np)), item = factor(seq_len(ni)))
+  base$y0 <- pe[as.integer(base$person)] + ie[as.integer(base$item)] +
+    rnorm(nrow(base), 0, 0.9)
+
+  for (est in c("aov", "lme4")) {
+    coefs <- lapply(c(1, 0.01), function(s) {
+      d <- base
+      d$score <- d$y0 * s
+      g <- suppressWarnings(gstudy(score ~ (1 | person) + (1 | item),
+                                   data = d, estimator = est))
+      suppressWarnings(dstudy(g, n = list(item = ni)))$coefficients
+    })
+    expect_equal(coefs[[1]]$g, coefs[[2]]$g, tolerance = 1e-8)
+    expect_equal(coefs[[1]]$phi, coefs[[2]]$phi, tolerance = 1e-8)
+  }
 })
 
 test_that("print.gstudy default uses 4 decimal places", {

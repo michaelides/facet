@@ -27,7 +27,7 @@ Key functions:
 \seealso{
 Useful links:
 \itemize{
-\item \url{https://github.com/yourusername/mgt}
+\item \url{https://github.com/michaelides/facet}
 }
 }
 \author{
